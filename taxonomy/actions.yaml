@@ -1,0 +1,192 @@
+# Action Taxonomy for Creative Analysis
+# Actions and activities shown in advertising creatives
+
+version: "1.0"
+category: actions
+
+tags:
+  # Product Interaction
+  - id: ACTION_UNBOXING
+    display_name: Unboxing
+    aliases: [unboxing, opening, unwrapping, revealing package]
+    description: Opening or revealing a product
+    
+  - id: ACTION_USING_PRODUCT
+    display_name: Using Product
+    aliases: [using, applying, operating, demonstrating use]
+    description: Actively using the product
+    
+  - id: ACTION_SHOWING_PRODUCT
+    display_name: Showing Product
+    aliases: [showing, displaying, presenting, holding up]
+    description: Displaying or presenting the product
+    
+  - id: ACTION_COMPARING
+    display_name: Comparing Products
+    aliases: [comparing, side by side, versus, before after]
+    description: Comparing different products or states
+
+  # Communication Actions
+  - id: ACTION_TALKING_CAMERA
+    display_name: Talking to Camera
+    aliases: [talking to camera, speaking, addressing viewer, presenting]
+    description: Direct address to viewer
+    
+  - id: ACTION_TESTIMONIAL
+    display_name: Giving Testimonial
+    aliases: [testimonial, reviewing, sharing experience, recommending]
+    description: Sharing personal experience
+    
+  - id: ACTION_EXPLAINING
+    display_name: Explaining
+    aliases: [explaining, teaching, demonstrating, showing how]
+    description: Educational explanation
+    
+  - id: ACTION_REACTING
+    display_name: Reacting
+    aliases: [reacting, responding, showing emotion, expressing]
+    description: Emotional reaction
+
+  # Physical Activities
+  - id: ACTION_EATING
+    display_name: Eating
+    aliases: [eating, tasting, consuming, drinking, trying food]
+    description: Consuming food or beverage
+    
+  - id: ACTION_EXERCISING
+    display_name: Exercising
+    aliases: [exercising, working out, fitness, gym, running, yoga]
+    description: Physical exercise activities
+    
+  - id: ACTION_WALKING
+    display_name: Walking
+    aliases: [walking, strolling, moving, traveling]
+    description: Walking or moving
+    
+  - id: ACTION_DANCING
+    display_name: Dancing
+    aliases: [dancing, moving to music, choreography]
+    description: Dancing or rhythmic movement
+    
+  - id: ACTION_SITTING
+    display_name: Sitting
+    aliases: [sitting, seated, relaxing, lounging]
+    description: Seated position
+    
+  - id: ACTION_STANDING
+    display_name: Standing
+    aliases: [standing, posing, positioned]
+    description: Standing position
+
+  # Personal Care Actions
+  - id: ACTION_APPLYING_MAKEUP
+    display_name: Applying Makeup
+    aliases: [applying makeup, doing makeup, beauty routine]
+    description: Makeup application
+    
+  - id: ACTION_SKINCARE_ROUTINE
+    display_name: Skincare Routine
+    aliases: [skincare, applying cream, washing face, skin routine]
+    description: Skincare application
+    
+  - id: ACTION_STYLING_HAIR
+    display_name: Styling Hair
+    aliases: [styling hair, brushing, doing hair, hair routine]
+    description: Hair styling
+    
+  - id: ACTION_GETTING_READY
+    display_name: Getting Ready
+    aliases: [getting ready, preparing, morning routine, grwm]
+    description: Preparation routine
+
+  # Social Actions
+  - id: ACTION_SOCIALIZING
+    display_name: Socializing
+    aliases: [socializing, hanging out, with friends, gathering]
+    description: Social interaction
+    
+  - id: ACTION_CELEBRATING
+    display_name: Celebrating
+    aliases: [celebrating, party, cheering, toasting]
+    description: Celebration activity
+    
+  - id: ACTION_GIFTING
+    display_name: Gifting
+    aliases: [gifting, giving gift, receiving gift, present]
+    description: Gift giving or receiving
+
+  # Work/Productivity Actions
+  - id: ACTION_WORKING
+    display_name: Working
+    aliases: [working, typing, at desk, office work, productive]
+    description: Work-related activity
+    
+  - id: ACTION_CREATING
+    display_name: Creating
+    aliases: [creating, making, crafting, designing, building]
+    description: Creative or construction activity
+    
+  - id: ACTION_WRITING
+    display_name: Writing
+    aliases: [writing, typing, note-taking, journaling]
+    description: Writing activity
+
+  # Leisure Actions
+  - id: ACTION_RELAXING
+    display_name: Relaxing
+    aliases: [relaxing, chilling, resting, unwinding]
+    description: Relaxation activity
+    
+  - id: ACTION_WATCHING
+    display_name: Watching
+    aliases: [watching, viewing, looking at screen, binge watching]
+    description: Viewing content
+    
+  - id: ACTION_PLAYING
+    display_name: Playing
+    aliases: [playing, gaming, having fun, recreational]
+    description: Play or gaming activity
+    
+  - id: ACTION_READING
+    display_name: Reading
+    aliases: [reading, browsing, scrolling, looking at]
+    description: Reading activity
+
+  # Travel/Movement
+  - id: ACTION_TRAVELING
+    display_name: Traveling
+    aliases: [traveling, journey, trip, vacation, commuting]
+    description: Travel activity
+    
+  - id: ACTION_DRIVING
+    display_name: Driving
+    aliases: [driving, in car, behind wheel, road trip]
+    description: Driving activity
+
+  # Shopping Actions
+  - id: ACTION_SHOPPING
+    display_name: Shopping
+    aliases: [shopping, browsing, buying, purchasing, checkout]
+    description: Shopping activity
+    
+  - id: ACTION_TRYING_ON
+    display_name: Trying On
+    aliases: [trying on, fitting, testing, sampling]
+    description: Trying products
+
+  # Transformation Actions
+  - id: ACTION_BEFORE_AFTER
+    display_name: Before/After Reveal
+    aliases: [before after, transformation, reveal, results]
+    description: Showing transformation
+    
+  - id: ACTION_CLEANING
+    display_name: Cleaning
+    aliases: [cleaning, tidying, organizing, washing]
+    description: Cleaning activity
+    
+  - id: ACTION_COOKING
+    display_name: Cooking
+    aliases: [cooking, preparing food, recipe, kitchen]
+    description: Food preparation
+

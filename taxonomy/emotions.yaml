@@ -1,0 +1,150 @@
+# Emotion Taxonomy for Creative Analysis
+# Emotional appeals and tones used in advertising
+
+version: "1.0"
+category: emotions
+
+tags:
+  # Primary Emotions (Plutchik's wheel)
+  - id: JOY
+    display_name: Joy
+    aliases: [happiness, happy, cheerful, delighted, pleased, excited]
+    description: Positive feeling of happiness and contentment
+    
+  - id: TRUST
+    display_name: Trust
+    aliases: [confidence, reliability, security, dependable, credible]
+    description: Feeling of reliability and confidence
+    
+  - id: FEAR
+    display_name: Fear
+    aliases: [scared, worried, anxious, concerned, alarmed, afraid]
+    description: Feeling of danger or threat
+    
+  - id: SURPRISE
+    display_name: Surprise
+    aliases: [amazed, shocked, astonished, unexpected, wow]
+    description: Unexpected revelation or discovery
+    
+  - id: SADNESS
+    display_name: Sadness
+    aliases: [sad, melancholy, disappointed, unhappy, grief]
+    description: Feeling of loss or disappointment
+    
+  - id: DISGUST
+    display_name: Disgust
+    aliases: [repulsion, aversion, distaste, gross]
+    description: Strong dislike or revulsion
+    
+  - id: ANGER
+    display_name: Anger
+    aliases: [frustrated, annoyed, irritated, mad, outraged]
+    description: Feeling of displeasure or hostility
+    
+  - id: ANTICIPATION
+    display_name: Anticipation
+    aliases: [expectation, looking forward, eager, hopeful]
+    description: Looking forward to something
+
+  # Marketing-Specific Emotions
+  - id: FOMO
+    display_name: Fear of Missing Out
+    aliases: [fomo, missing out, limited time, urgency, scarcity]
+    description: Fear of missing an opportunity
+    
+  - id: CURIOSITY
+    display_name: Curiosity
+    aliases: [intrigued, interested, wondering, want to know]
+    description: Desire to learn or know more
+    
+  - id: DESIRE
+    display_name: Desire
+    aliases: [want, craving, longing, aspiration, wish]
+    description: Strong wanting or craving
+    
+  - id: BELONGING
+    display_name: Belonging
+    aliases: [community, inclusion, part of, together, connected]
+    description: Feeling of being part of a group
+    
+  - id: PRIDE
+    display_name: Pride
+    aliases: [proud, accomplished, achievement, self-esteem]
+    description: Feeling of accomplishment or self-worth
+    
+  - id: NOSTALGIA
+    display_name: Nostalgia
+    aliases: [nostalgic, memories, reminiscent, throwback, classic]
+    description: Sentimental longing for the past
+    
+  - id: RELIEF
+    display_name: Relief
+    aliases: [relieved, comfort, ease, solution found]
+    description: Feeling of comfort after stress
+    
+  - id: EMPOWERMENT
+    display_name: Empowerment
+    aliases: [empowered, confident, capable, strong, in control]
+    description: Feeling of power and capability
+    
+  - id: INSPIRATION
+    display_name: Inspiration
+    aliases: [inspired, motivated, aspirational, uplifting]
+    description: Feeling motivated to act or create
+    
+  - id: ENVY
+    display_name: Envy
+    aliases: [jealous, wanting what others have, covet]
+    description: Desire for what others possess
+    
+  - id: GUILT
+    display_name: Guilt
+    aliases: [guilty, remorse, should have, regret]
+    description: Feeling of responsibility for wrongdoing
+    
+  - id: GRATITUDE
+    display_name: Gratitude
+    aliases: [thankful, grateful, appreciative]
+    description: Feeling of thankfulness
+
+  # Tonal Emotions
+  - id: HUMOR
+    display_name: Humor
+    aliases: [funny, comedic, amusing, witty, playful]
+    description: Light-hearted and amusing tone
+    
+  - id: EXCITEMENT
+    display_name: Excitement
+    aliases: [thrilling, energetic, pumped, hyped]
+    description: High energy enthusiasm
+    
+  - id: CALM
+    display_name: Calm
+    aliases: [peaceful, serene, relaxed, tranquil, soothing]
+    description: Peaceful and relaxed feeling
+    
+  - id: URGENCY
+    display_name: Urgency
+    aliases: [urgent, hurry, now, immediate, time-sensitive]
+    description: Sense of time pressure
+    
+  - id: LUXURY
+    display_name: Luxury
+    aliases: [premium, exclusive, high-end, sophisticated, elegant]
+    description: Feeling of exclusivity and premium quality
+    
+  - id: AUTHENTICITY
+    display_name: Authenticity
+    aliases: [genuine, real, honest, transparent, authentic]
+    description: Feeling of genuineness and honesty
+    
+  - id: WARMTH
+    display_name: Warmth
+    aliases: [warm, caring, loving, affectionate, heartwarming]
+    description: Feeling of care and affection
+    
+  - id: REBELLION
+    display_name: Rebellion
+    aliases: [rebellious, defiant, bold, unconventional, disruptive]
+    description: Feeling of going against norms
+

@@ -1,0 +1,288 @@
+# Products Taxonomy for Creative Analysis
+# Product categories and common brands for object classification
+
+version: "1.0"
+category: products
+
+tags:
+  # Electronics - Mobile
+  - id: PROD_SMARTPHONE
+    display_name: Smartphone
+    aliases: [phone, mobile, cell phone, iphone, android]
+    description: Mobile phone/smartphone
+    parent_category: electronics
+
+  - id: PROD_TABLET
+    display_name: Tablet
+    aliases: [tablet, ipad, android tablet]
+    description: Tablet device
+    parent_category: electronics
+
+  - id: PROD_SMARTWATCH
+    display_name: Smartwatch
+    aliases: [smartwatch, apple watch, smart watch, fitness tracker]
+    description: Smartwatch/wearable
+    parent_category: electronics
+
+  # Electronics - Computing
+  - id: PROD_LAPTOP
+    display_name: Laptop
+    aliases: [laptop, notebook, macbook, ultrabook]
+    description: Laptop computer
+    parent_category: electronics
+
+  - id: PROD_DESKTOP
+    display_name: Desktop Computer
+    aliases: [desktop, pc, computer, imac]
+    description: Desktop computer
+    parent_category: electronics
+
+  - id: PROD_MONITOR
+    display_name: Monitor
+    aliases: [monitor, display, screen]
+    description: Computer monitor
+    parent_category: electronics
+
+  # Electronics - Audio
+  - id: PROD_HEADPHONES
+    display_name: Headphones
+    aliases: [headphones, earphones, earbuds, airpods]
+    description: Headphones/earbuds
+    parent_category: electronics
+
+  - id: PROD_SPEAKER
+    display_name: Speaker
+    aliases: [speaker, bluetooth speaker, smart speaker]
+    description: Audio speaker
+    parent_category: electronics
+
+  # Electronics - TV & Entertainment
+  - id: PROD_TV
+    display_name: Television
+    aliases: [tv, television, smart tv, screen]
+    description: Television
+    parent_category: electronics
+
+  - id: PROD_GAMING
+    display_name: Gaming Console
+    aliases: [gaming console, playstation, xbox, nintendo]
+    description: Gaming console
+    parent_category: electronics
+
+  # Beauty & Personal Care
+  - id: PROD_SKINCARE
+    display_name: Skincare
+    aliases: [skincare, cream, serum, moisturizer, cleanser]
+    description: Skincare products
+    parent_category: beauty
+
+  - id: PROD_MAKEUP
+    display_name: Makeup
+    aliases: [makeup, cosmetics, lipstick, foundation, mascara]
+    description: Makeup/cosmetics
+    parent_category: beauty
+
+  - id: PROD_HAIRCARE
+    display_name: Haircare
+    aliases: [haircare, shampoo, conditioner, hair product]
+    description: Haircare products
+    parent_category: beauty
+
+  - id: PROD_FRAGRANCE
+    display_name: Fragrance
+    aliases: [perfume, cologne, fragrance, scent]
+    description: Perfume/cologne
+    parent_category: beauty
+
+  - id: PROD_PERSONAL_CARE
+    display_name: Personal Care
+    aliases: [personal care, deodorant, body wash, soap]
+    description: Personal care products
+    parent_category: beauty
+
+  # Food & Beverage
+  - id: PROD_SNACKS
+    display_name: Snacks
+    aliases: [snacks, chips, crackers, cookies, candy]
+    description: Snack foods
+    parent_category: food
+
+  - id: PROD_BEVERAGES_SOFT
+    display_name: Soft Drinks
+    aliases: [soda, soft drink, cola, juice]
+    description: Non-alcoholic beverages
+    parent_category: food
+
+  - id: PROD_BEVERAGES_ALCOHOL
+    display_name: Alcoholic Beverages
+    aliases: [beer, wine, spirits, alcohol, cocktail]
+    description: Alcoholic beverages
+    parent_category: food
+
+  - id: PROD_COFFEE_TEA
+    display_name: Coffee/Tea
+    aliases: [coffee, tea, espresso, latte]
+    description: Coffee and tea products
+    parent_category: food
+
+  - id: PROD_FAST_FOOD
+    display_name: Fast Food
+    aliases: [fast food, burger, pizza, fries]
+    description: Fast food items
+    parent_category: food
+
+  - id: PROD_HEALTH_FOOD
+    display_name: Health Food
+    aliases: [health food, organic, protein, supplements]
+    description: Health food/supplements
+    parent_category: food
+
+  # Fashion & Apparel
+  - id: PROD_CLOTHING
+    display_name: Clothing
+    aliases: [clothes, apparel, fashion, outfit]
+    description: Clothing/apparel
+    parent_category: fashion
+
+  - id: PROD_FOOTWEAR
+    display_name: Footwear
+    aliases: [shoes, sneakers, boots, sandals]
+    description: Shoes/footwear
+    parent_category: fashion
+
+  - id: PROD_ACCESSORIES
+    display_name: Accessories
+    aliases: [accessories, jewelry, bag, watch, sunglasses]
+    description: Fashion accessories
+    parent_category: fashion
+
+  - id: PROD_ATHLETIC_WEAR
+    display_name: Athletic Wear
+    aliases: [activewear, sportswear, gym clothes, athletic]
+    description: Athletic/activewear
+    parent_category: fashion
+
+  # Home & Furniture
+  - id: PROD_FURNITURE
+    display_name: Furniture
+    aliases: [furniture, sofa, chair, table, bed]
+    description: Home furniture
+    parent_category: home
+
+  - id: PROD_APPLIANCES
+    display_name: Appliances
+    aliases: [appliances, kitchen appliances, washer, dryer]
+    description: Home appliances
+    parent_category: home
+
+  - id: PROD_HOME_DECOR
+    display_name: Home Decor
+    aliases: [decor, decoration, art, plants, lighting]
+    description: Home decor items
+    parent_category: home
+
+  - id: PROD_KITCHEN
+    display_name: Kitchen Products
+    aliases: [kitchenware, cookware, utensils]
+    description: Kitchen products
+    parent_category: home
+
+  # Automotive
+  - id: PROD_CAR
+    display_name: Car
+    aliases: [car, vehicle, automobile, sedan, suv]
+    description: Automobile/car
+    parent_category: automotive
+
+  - id: PROD_MOTORCYCLE
+    display_name: Motorcycle
+    aliases: [motorcycle, motorbike, scooter]
+    description: Motorcycle
+    parent_category: automotive
+
+  - id: PROD_AUTO_PARTS
+    display_name: Auto Parts/Accessories
+    aliases: [auto parts, car accessories, tires]
+    description: Automotive parts/accessories
+    parent_category: automotive
+
+  # Health & Wellness
+  - id: PROD_MEDICINE
+    display_name: Medicine/Pharma
+    aliases: [medicine, medication, pharmaceutical, pills]
+    description: Pharmaceutical products
+    parent_category: health
+
+  - id: PROD_FITNESS_EQUIPMENT
+    display_name: Fitness Equipment
+    aliases: [fitness equipment, gym equipment, weights, treadmill]
+    description: Fitness/exercise equipment
+    parent_category: health
+
+  - id: PROD_WELLNESS
+    display_name: Wellness Products
+    aliases: [wellness, vitamins, supplements, health products]
+    description: Wellness/health products
+    parent_category: health
+
+  # Finance & Services
+  - id: PROD_FINANCIAL
+    display_name: Financial Services
+    aliases: [banking, credit card, insurance, investment]
+    description: Financial services/products
+    parent_category: services
+
+  - id: PROD_SOFTWARE
+    display_name: Software/Apps
+    aliases: [software, app, application, saas]
+    description: Software/applications
+    parent_category: services
+
+  - id: PROD_SUBSCRIPTION
+    display_name: Subscription Service
+    aliases: [subscription, streaming, membership]
+    description: Subscription-based services
+    parent_category: services
+
+  # Materials (for object description)
+  - id: MAT_PLASTIC
+    display_name: Plastic
+    aliases: [plastic, polymer, synthetic]
+    description: Plastic material
+    parent_category: material
+
+  - id: MAT_METAL
+    display_name: Metal
+    aliases: [metal, aluminum, steel, chrome]
+    description: Metal material
+    parent_category: material
+
+  - id: MAT_GLASS
+    display_name: Glass
+    aliases: [glass, crystal, transparent]
+    description: Glass material
+    parent_category: material
+
+  - id: MAT_WOOD
+    display_name: Wood
+    aliases: [wood, wooden, timber]
+    description: Wood material
+    parent_category: material
+
+  - id: MAT_FABRIC
+    display_name: Fabric
+    aliases: [fabric, cloth, textile, cotton]
+    description: Fabric/textile material
+    parent_category: material
+
+  - id: MAT_LEATHER
+    display_name: Leather
+    aliases: [leather, suede, faux leather]
+    description: Leather material
+    parent_category: material
+
+  - id: MAT_CERAMIC
+    display_name: Ceramic
+    aliases: [ceramic, porcelain, clay]
+    description: Ceramic material
+    parent_category: material

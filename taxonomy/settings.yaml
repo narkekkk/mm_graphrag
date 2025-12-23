@@ -1,0 +1,151 @@
+# Settings/Context Taxonomy for Creative Analysis
+# Locations and visual contexts in advertising creatives
+
+version: "1.0"
+category: settings
+
+tags:
+  # Location Types
+  - id: SETTING_HOME
+    display_name: Home/Residential
+    aliases: [home, house, apartment, living room, bedroom, kitchen]
+    description: Residential home setting
+    
+  - id: SETTING_OFFICE
+    display_name: Office/Workplace
+    aliases: [office, workplace, desk, corporate, work]
+    description: Office or workplace setting
+    
+  - id: SETTING_STUDIO
+    display_name: Studio/Set
+    aliases: [studio, set, backdrop, plain background, professional]
+    description: Professional studio setting
+    
+  - id: SETTING_OUTDOOR_URBAN
+    display_name: Urban Outdoor
+    aliases: [city, street, urban, downtown, sidewalk]
+    description: Urban outdoor setting
+    
+  - id: SETTING_OUTDOOR_NATURE
+    display_name: Nature/Outdoors
+    aliases: [nature, outdoor, park, beach, forest, mountains]
+    description: Natural outdoor setting
+    
+  - id: SETTING_GYM
+    display_name: Gym/Fitness
+    aliases: [gym, fitness center, workout space, exercise]
+    description: Gym or fitness setting
+    
+  - id: SETTING_STORE
+    display_name: Store/Retail
+    aliases: [store, shop, retail, mall, boutique]
+    description: Retail store setting
+    
+  - id: SETTING_RESTAURANT
+    display_name: Restaurant/Cafe
+    aliases: [restaurant, cafe, coffee shop, dining, bar]
+    description: Restaurant or cafe setting
+    
+  - id: SETTING_CAR
+    display_name: Vehicle/Car
+    aliases: [car, vehicle, driving, road trip]
+    description: Inside or around a vehicle
+    
+  - id: SETTING_BATHROOM
+    display_name: Bathroom
+    aliases: [bathroom, mirror, vanity, shower]
+    description: Bathroom setting
+    
+  - id: SETTING_TRAVEL
+    display_name: Travel/Vacation
+    aliases: [travel, vacation, airport, hotel, tourist]
+    description: Travel or vacation setting
+
+  # Visual Style
+  - id: STYLE_MINIMALIST
+    display_name: Minimalist
+    aliases: [minimalist, clean, simple, white space]
+    description: Clean minimalist aesthetic
+    
+  - id: STYLE_COLORFUL
+    display_name: Colorful/Vibrant
+    aliases: [colorful, vibrant, bright, bold colors]
+    description: Bright colorful aesthetic
+    
+  - id: STYLE_DARK_MOODY
+    display_name: Dark/Moody
+    aliases: [dark, moody, dramatic, shadows, noir]
+    description: Dark moody aesthetic
+    
+  - id: STYLE_NATURAL
+    display_name: Natural/Organic
+    aliases: [natural, organic, earthy, warm tones]
+    description: Natural organic aesthetic
+    
+  - id: STYLE_LUXURY
+    display_name: Luxury/Premium
+    aliases: [luxury, premium, high-end, elegant, sophisticated]
+    description: Luxury premium aesthetic
+    
+  - id: STYLE_PLAYFUL
+    display_name: Playful/Fun
+    aliases: [playful, fun, energetic, youthful]
+    description: Playful fun aesthetic
+    
+  - id: STYLE_PROFESSIONAL
+    display_name: Professional/Corporate
+    aliases: [professional, corporate, business, formal]
+    description: Professional corporate aesthetic
+    
+  - id: STYLE_UGC
+    display_name: UGC Style
+    aliases: [ugc, user generated, authentic, raw, selfie]
+    description: User-generated content style
+
+  # Lighting
+  - id: LIGHT_NATURAL
+    display_name: Natural Light
+    aliases: [natural light, daylight, sunlight, window light]
+    description: Natural daylight lighting
+    
+  - id: LIGHT_STUDIO
+    display_name: Studio Lighting
+    aliases: [studio light, professional lighting, softbox]
+    description: Professional studio lighting
+    
+  - id: LIGHT_DRAMATIC
+    display_name: Dramatic Lighting
+    aliases: [dramatic, high contrast, shadows, spotlight]
+    description: Dramatic high-contrast lighting
+    
+  - id: LIGHT_SOFT
+    display_name: Soft/Diffused
+    aliases: [soft light, diffused, gentle, flattering]
+    description: Soft diffused lighting
+    
+  - id: LIGHT_NEON
+    display_name: Neon/Colored
+    aliases: [neon, colored light, rgb, party]
+    description: Neon or colored lighting
+    
+  - id: LIGHT_LOW
+    display_name: Low Light
+    aliases: [low light, dim, evening, night]
+    description: Low light conditions
+
+  # Time of Day
+  - id: TIME_DAY
+    display_name: Daytime
+    aliases: [day, daytime, morning, afternoon]
+    description: Daytime setting
+    
+  - id: TIME_NIGHT
+    display_name: Nighttime
+    aliases: [night, nighttime, evening, dark]
+    description: Nighttime setting
+    
+  - id: TIME_GOLDEN_HOUR
+    display_name: Golden Hour
+    aliases: [golden hour, sunset, sunrise, warm light]
+    description: Golden hour lighting
+

@@ -1,0 +1,142 @@
+# Speaker/Actor Taxonomy for Creative Analysis
+# Types of people appearing in advertising creatives
+
+version: "1.0"
+category: speakers
+
+tags:
+  # Gender
+  - id: SPEAKER_MALE
+    display_name: Male Speaker
+    aliases: [man, guy, male, he, him]
+    description: Male presenting speaker
+    
+  - id: SPEAKER_FEMALE
+    display_name: Female Speaker
+    aliases: [woman, girl, female, she, her]
+    description: Female presenting speaker
+    
+  - id: SPEAKER_GROUP
+    display_name: Group/Multiple
+    aliases: [group, people, multiple, team, couple]
+    description: Multiple speakers
+
+  # Age Groups
+  - id: AGE_CHILD
+    display_name: Child
+    aliases: [kid, child, young, toddler, baby]
+    description: Child (under 13)
+    
+  - id: AGE_TEEN
+    display_name: Teenager
+    aliases: [teen, teenager, adolescent, young person]
+    description: Teenager (13-19)
+    
+  - id: AGE_YOUNG_ADULT
+    display_name: Young Adult
+    aliases: [young adult, 20s, twenties, millennial, gen z]
+    description: Young adult (20-35)
+    
+  - id: AGE_MIDDLE_ADULT
+    display_name: Middle-Aged Adult
+    aliases: [middle aged, 40s, 50s, adult]
+    description: Middle-aged adult (35-55)
+    
+  - id: AGE_SENIOR
+    display_name: Senior
+    aliases: [senior, elderly, older, grandparent]
+    description: Senior (55+)
+
+  # Roles
+  - id: ROLE_PRESENTER
+    display_name: Presenter/Host
+    aliases: [presenter, host, narrator, spokesperson]
+    description: Professional presenter or host
+    
+  - id: ROLE_USER
+    display_name: Product User
+    aliases: [user, customer, consumer, regular person]
+    description: Regular person using product
+    
+  - id: ROLE_EXPERT
+    display_name: Expert/Professional
+    aliases: [expert, professional, specialist, doctor, scientist]
+    description: Expert or authority figure
+    
+  - id: ROLE_INFLUENCER
+    display_name: Influencer/Creator
+    aliases: [influencer, creator, content creator, social media]
+    description: Social media influencer
+    
+  - id: ROLE_CELEBRITY
+    display_name: Celebrity
+    aliases: [celebrity, famous, star, public figure]
+    description: Recognizable celebrity
+    
+  - id: ROLE_FOUNDER
+    display_name: Founder/CEO
+    aliases: [founder, ceo, owner, entrepreneur]
+    description: Company founder or executive
+    
+  - id: ROLE_EMPLOYEE
+    display_name: Employee/Staff
+    aliases: [employee, staff, team member, worker]
+    description: Company employee
+    
+  - id: ROLE_ACTOR
+    display_name: Actor/Model
+    aliases: [actor, model, talent, performer]
+    description: Professional actor or model
+
+  # Appearance Style
+  - id: STYLE_PROFESSIONAL
+    display_name: Professional Look
+    aliases: [professional, business, formal, corporate]
+    description: Professional/business attire
+    
+  - id: STYLE_CASUAL
+    display_name: Casual Look
+    aliases: [casual, relaxed, everyday, normal]
+    description: Casual everyday appearance
+    
+  - id: STYLE_ATHLETIC
+    display_name: Athletic Look
+    aliases: [athletic, sporty, fitness, gym]
+    description: Athletic/fitness appearance
+    
+  - id: STYLE_GLAMOROUS
+    display_name: Glamorous Look
+    aliases: [glamorous, stylish, fashionable, trendy]
+    description: Glamorous or fashionable appearance
+    
+  - id: STYLE_RELATABLE
+    display_name: Relatable/Everyday
+    aliases: [relatable, everyday, normal, average]
+    description: Relatable everyday person look
+
+  # Presentation Style
+  - id: PRESENT_TALKING_HEAD
+    display_name: Talking Head
+    aliases: [talking head, face to camera, direct address]
+    description: Direct to camera talking
+    
+  - id: PRESENT_VOICEOVER
+    display_name: Voiceover
+    aliases: [voiceover, narration, voice only, off camera]
+    description: Voice without showing face
+    
+  - id: PRESENT_DEMONSTRATION
+    display_name: Demonstrating
+    aliases: [demonstrating, showing, tutorial, how to]
+    description: Demonstrating product use
+    
+  - id: PRESENT_TESTIMONIAL
+    display_name: Testimonial
+    aliases: [testimonial, review, sharing experience]
+    description: Giving testimonial/review
+    
+  - id: PRESENT_LIFESTYLE
+    display_name: Lifestyle Scene
+    aliases: [lifestyle, natural, candid, slice of life]
+    description: Natural lifestyle scenario
+

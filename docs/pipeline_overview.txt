@@ -1,0 +1,446 @@
+╔═══════════════════════════════════════════════════════════════════════════════════════════╗
+║                           MMGRAPHRAG PIPELINE - ПОЛНАЯ АРХИТЕКТУРА                         ║
+║                    Multimodal Graph RAG для анализа рекламных креативов                    ║
+╚═══════════════════════════════════════════════════════════════════════════════════════════╝
+
+┌─────────────────────────────────────────────────────────────────────────────────────────────┐
+│                              ЧАСТЬ 1: INDEXING PIPELINE                                     │
+│                        (Обработка креатива и построение графа знаний)                       │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+
+    ┌────────────────┐
+    │  📥 INPUT      │     ┌─────────────────────────────────────────────────────────────────┐
+    │  Video/Image   │────▶│  1. VIDEO PROCESSING (video_processor.py, vision_analyzer.py)  │
+    │  Upload        │     │     • OpenCV cv2.VideoCapture                                  │
+    │  (MP4/JPG/PNG) │     │     • Scene Change Detection (frame diff > 25 threshold)       │
+    └────────────────┘     │     • Keyframe Selection (4-8 frames)                          │
+                           │     • JPEG Encoding (80% quality, max 1280px)                  │
+                           │     • ThreadPoolExecutor (parallel processing)                 │
+                           └─────────────────────┬───────────────────────────────────────────┘
+                                                 │
+                                                 ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  2. VISION ANALYSIS (vision_analyzer.py)                                                │
+    │     📊 Model: gemini-2.0-flash-exp                                                      │
+    │     ┌─────────────────────────────────────────────────────────────────────────────────┐ │
+    │     │  EXTRACTION_PROMPT → ExtractedAssets (JSON)                                     │ │
+    │     │  ├── hooks[]        - hook_type, text_content, timestamp                       │ │
+    │     │  ├── speakers[]     - gender, age_range, role, appearance                      │ │
+    │     │  ├── objects[]      - category, brand, material, color                         │ │
+    │     │  ├── emotions[]     - primary_emotion, intensity, secondary                    │ │
+    │     │  ├── ctas[]         - cta_type, text_content, urgency_level                    │ │
+    │     │  ├── scenarios[]    - narrative_type, setting, problem_solution                │ │
+    │     │  ├── contexts[]     - location_type, lighting, camera_angle, visual_style      │ │
+    │     │  └── summary        - overall_summary, target_audience, marketing_angle        │ │
+    │     └─────────────────────────────────────────────────────────────────────────────────┘ │
+    └─────────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  │
+                     ┌────────────────────────────┼────────────────────────────┐
+                     │                            │                            │
+                     ▼                            ▼                            ▼
+    ┌────────────────────────┐  ┌────────────────────────┐  ┌────────────────────────┐
+    │ 3a. SCENE GRAPH        │  │ 3b. TEXT KNOWLEDGE     │  │ 3c. NORMALIZATION      │
+    │ (mm_graph_rag.py)      │  │ (mm_graph_rag.py)      │  │ (normalizer.py)        │
+    │                        │  │                        │  │                        │
+    │ SCENE_GRAPH_PROMPT     │  │ TEXT_KNOWLEDGE_PROMPT  │  │ TaxonomyLoader         │
+    │ ├── scene_nodes[]      │  │ ├── text_nodes[]       │  │ ├── YAML configs       │
+    │ │   • type (person/    │  │ │   • type (hook/      │  │ │   (taxonomy/*.yaml)  │
+    │ │     object/text)     │  │ │     claim/cta)       │  │ ├── Direct lookup      │
+    │ │   • bounding_region  │  │ │   • content          │  │ │   (exact match)      │
+    │ │   • prominence       │  │ │   • sentiment        │  │ └── LLM fuzzy match    │
+    │ │   • timestamp_range  │  │ │   • persuasion_tech  │  │     (Gemini Flash)     │
+    │ ├── scene_edges[]      │  │ ├── text_edges[]       │  │                        │
+    │ │   • spatial rels     │  │ │   • narrative rels   │  │ Categories:            │
+    │ │   (near/above/below) │  │ │   (supports/leads_to)│  │ • hooks.yaml           │
+    │ └── scene_summary      │  │ └── narrative_struct   │  │ • emotions.yaml        │
+    │     • attention_flow   │  │     • persuasion_flow  │  │ • objects.yaml         │
+    │     • visual_style     │  │                        │  │ • speakers.yaml        │
+    └──────────┬─────────────┘  └──────────┬─────────────┘  │ • settings.yaml        │
+               │                           │                │ • ctas.yaml            │
+               │                           │                └──────────┬─────────────┘
+               │                           │                           │
+               └───────────────┬───────────┘                           │
+                               │                                       │
+                               ▼                                       │
+               ┌───────────────────────────┐                           │
+               │ 3d. CROSS-MODAL LINKING   │                           │
+               │ (mm_graph_rag.py)         │                           │
+               │                           │                           │
+               │ CROSS_MODAL_LINKING_PROMPT│                           │
+               │ ├── visual_node_id        │                           │
+               │ ├── text_node_id          │                           │
+               │ ├── link_type             │                           │
+               │ │   • illustrates         │                           │
+               │ │   • demonstrates        │                           │
+               │ │   • reinforces          │                           │
+               │ │   • contextualizes      │                           │
+               │ ├── semantic_alignment    │                           │
+               │ └── marketing_impact      │                           │
+               └─────────────┬─────────────┘                           │
+                             │                                         │
+                             └─────────────────┬───────────────────────┘
+                                               │
+                                               ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  4. KNOWLEDGE GRAPH CONSTRUCTION (Neo4j)                                                │
+    │     📊 Database: Neo4j 5.x with Cypher                                                  │
+    │                                                                                         │
+    │     NODE TYPES:                          RELATIONSHIP TYPES:                            │
+    │     ┌──────────────────────────┐         ┌──────────────────────────────────────────┐  │
+    │     │ Creative                 │         │ Creative → Assets                        │  │
+    │     │ SceneNode                │         │   • HAS_SCENE_ELEMENT                    │  │
+    │     │ TextNode                 │         │   • HAS_TEXT_ELEMENT                     │  │
+    │     │ Hook                     │         │   • STARTS_WITH (Hook)                   │  │
+    │     │ Speaker                  │         │   • FEATURES (Speaker)                   │  │
+    │     │ Object                   │         │   • SHOWS (Object)                       │  │
+    │     │ Emotion                  │         │   • EVOKES (Emotion)                     │  │
+    │     │ CTA                      │         │   • ENDS_WITH (CTA)                      │  │
+    │     │ Scenario                 │         │                                          │  │
+    │     │ Context                  │         │ Scene Graph:                             │  │
+    │     │ Community                │         │   • SCENE_NEAR, SCENE_ABOVE, SCENE_BELOW │  │
+    │     │ HookType, EmotionType    │         │   • SCENE_HOLDING, SCENE_INTERACTING_WITH│  │
+    │     │ ObjectType, CTAType      │         │                                          │  │
+    │     │ SpeakerRole, SettingType │         │ Text Graph:                              │  │
+    │     └──────────────────────────┘         │   • TEXT_SUPPORTS, TEXT_FOLLOWS          │  │
+    │                                          │   • TEXT_LEADS_TO, TEXT_AMPLIFIES        │  │
+    │                                          │                                          │  │
+    │                                          │ Cross-Modal:                             │  │
+    │                                          │   • CROSS_MODAL_ILLUSTRATES              │  │
+    │                                          │   • CROSS_MODAL_DEMONSTRATES             │  │
+    │                                          │   • CROSS_MODAL_REINFORCES               │  │
+    │                                          │                                          │  │
+    │                                          │ Taxonomy:                                │  │
+    │                                          │   • IS_TYPE                              │  │
+    │                                          │                                          │  │
+    │                                          │ Community:                               │  │
+    │                                          │   • BELONGS_TO, PART_OF                  │  │
+    │                                          └──────────────────────────────────────────┘  │
+    └─────────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  │
+                             ┌────────────────────┴────────────────────┐
+                             │                                         │
+                             ▼                                         ▼
+    ┌────────────────────────────────────┐     ┌────────────────────────────────────────────┐
+    │ 5. EMBEDDING GENERATION            │     │ 6. COMMUNITY DETECTION                     │
+    │ (embedder.py)                      │     │ (community_detector.py)                    │
+    │                                    │     │                                            │
+    │ Model: text-embedding-004          │     │ Step 1: Export to NetworkX                 │
+    │ Dimension: 768                     │     │   • Nodes: SceneNode, TextNode, Legacy     │
+    │                                    │     │   • Edges: All relationships               │
+    │ Task Types:                        │     │                                            │
+    │ • retrieval_document (indexing)    │     │ Step 2: Community Detection                │
+    │ • retrieval_query (search)         │     │   ┌─────────────────────────────────────┐  │
+    │                                    │     │   │ Algorithm Selection:                │  │
+    │ Embedded Content:                  │     │   │ • Louvain (networkx.community)      │  │
+    │ • Asset descriptions               │     │   │   - Multi-resolution [0.5, 1.0, 2.0]│  │
+    │ • Hook text content                │     │   │   - Fast, good quality              │  │
+    │ • CTA text content                 │     │   │ • Leiden (graspologic)              │  │
+    │ • Scene labels                     │     │   │   - hierarchical_leiden             │  │
+    │ • Community summaries              │     │   │   - SOTA quality, multi-level       │  │
+    │                                    │     │   └─────────────────────────────────────┘  │
+    └────────────────┬───────────────────┘     │                                            │
+                     │                         │ Step 3: Build Hierarchy (3 levels)         │
+                     │                         │   Level 0: Fine-grained (many communities) │
+                     │                         │   Level 1: Medium (balanced)               │
+                     │                         │   Level 2: Coarse (few large communities)  │
+                     │                         │                                            │
+                     │                         │ Step 4: Store in Neo4j                     │
+                     │                         │   • Community nodes with metadata          │
+                     │                         │   • BELONGS_TO relationships               │
+                     │                         │   • PART_OF hierarchy relationships        │
+                     │                         └──────────────────────┬─────────────────────┘
+                     │                                                │
+                     │                                                ▼
+                     │                         ┌────────────────────────────────────────────┐
+                     │                         │ 7. COMMUNITY SUMMARIZATION                 │
+                     │                         │ (community_summarizer.py)                  │
+                     │                         │                                            │
+                     │                         │ Model: gemini-1.5-flash                    │
+                     │                         │                                            │
+                     │                         │ COMMUNITY_SUMMARY_PROMPT:                  │
+                     │                         │ ├── summary (2-3 paragraphs)               │
+                     │                         │ ├── main_theme (marketing pattern)         │
+                     │                         │ ├── key_patterns[] (extracted patterns)    │
+                     │                         │ ├── marketing_insights[] (actionable)      │
+                     │                         │ └── effectiveness_factors[]                │
+                     │                         │                                            │
+                     │                         │ Bottom-up Summarization:                   │
+                     │                         │ • Level 0: Summarize node contents         │
+                     │                         │ • Level 1: Summarize Level 0 summaries     │
+                     │                         │ • Level 2: Summarize Level 1 summaries     │
+                     │                         └──────────────────────┬─────────────────────┘
+                     │                                                │
+                     └────────────────────────┬───────────────────────┘
+                                              │
+                                              ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  8. VECTOR STORAGE (Qdrant)                                                             │
+    │     📊 Database: Qdrant Vector DB                                                       │
+    │                                                                                         │
+    │     Collections:                                                                        │
+    │     ┌──────────────────────────────────────────────────────────────────────────────┐   │
+    │     │ "creatives" Collection                                                       │   │
+    │     │   • Vector: 768-dim asset embedding                                          │   │
+    │     │   • Payload: asset_id, creative_id, asset_type, description, normalized_tags │   │
+    │     │   • Index: asset_type (keyword), creative_id (keyword)                       │   │
+    │     └──────────────────────────────────────────────────────────────────────────────┘   │
+    │     ┌──────────────────────────────────────────────────────────────────────────────┐   │
+    │     │ "community_summaries" Collection                                             │   │
+    │     │   • Vector: 768-dim summary embedding                                        │   │
+    │     │   • Payload: community_id, summary, level, size, key_patterns, main_theme    │   │
+    │     │   • Index: level (integer), community_id (keyword)                           │   │
+    │     └──────────────────────────────────────────────────────────────────────────────┘   │
+    │                                                                                         │
+    │     Search: Cosine similarity with score threshold (default 0.5)                        │
+    └─────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+┌─────────────────────────────────────────────────────────────────────────────────────────────┐
+│                              ЧАСТЬ 2: QUERY PIPELINE                                        │
+│                          (Обработка запросов и генерация ответов)                           │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+
+    ┌────────────────┐
+    │  ❓ USER       │
+    │  QUESTION      │
+    │  (NL Query)    │
+    └───────┬────────┘
+            │
+            ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  1. QUESTION ANALYSIS (question_analyzer.py)                                            │
+    │     📊 Model: gemini-1.5-flash                                                          │
+    │                                                                                         │
+    │     Intent Classification:                    Entity Extraction:                        │
+    │     ┌──────────────────────────┐              ┌──────────────────────────────────────┐ │
+    │     │ • COUNT   - How many...? │              │ • competitors (brand names)          │ │
+    │     │ • COMPARE - A vs B       │              │ • products (object types)            │ │
+    │     │ • EXPLAIN - Why does...? │              │ • attributes (emotions, hooks)       │ │
+    │     │ • FIND    - Find X       │              │ • creative_ids (specific creatives)  │ │
+    │     │ • TREND   - What trends? │              └──────────────────────────────────────┘ │
+    │     │ • LIST    - List all X   │                                                       │
+    │     │ • DESCRIBE - What is X?  │              Additional Detection:                    │
+    │     │ • ANALYZE - Analyze X    │              ┌──────────────────────────────────────┐ │
+    │     │ • RECOMMEND - What to do?│              │ • is_global (trends/patterns)        │ │
+    │     └──────────────────────────┘              │ • is_specific (single creative)      │ │
+    │                                               │ • requires_comparison                │ │
+    │     Schema Coverage Check:                    │ • requires_aggregation               │ │
+    │     • Map required_fields to AVAILABLE_SCHEMA │ • temporal_scope                     │ │
+    │     • Calculate coverage_percentage           └──────────────────────────────────────┘ │
+    │     • Generate suggestions for missing fields                                          │
+    └─────────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  │
+                                                  ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  2. QUERY REWRITING (query_rewriter.py)                                                 │
+    │                                                                                         │
+    │     Query Decomposition:                      Term Normalization:                       │
+    │     ┌──────────────────────────────────┐     ┌──────────────────────────────────────┐  │
+    │     │ Complex Question:                │     │ Input: "fear-based hooks"            │  │
+    │     │ "Compare hooks and CTAs of A vs B│     │ Output: ["HOOK_EMOTION_FEAR",        │  │
+    │     │                                  │     │          "HOOK_EMOTION_SHOCK"]       │  │
+    │     │ Sub-questions:                   │     │                                      │  │
+    │     │ 1. What hooks does A use?        │     │ Uses taxonomy aliases for mapping    │  │
+    │     │ 2. What hooks does B use?        │     └──────────────────────────────────────┘  │
+    │     │ 3. What CTAs does A use?         │                                               │
+    │     │ 4. What CTAs does B use?         │                                               │
+    │     └──────────────────────────────────┘                                               │
+    └─────────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  │
+                                                  ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  3. HYBRID SEARCH (hybrid_search.py)                                                    │
+    │                                                                                         │
+    │     Search Mode Classification:                                                         │
+    │     ┌─────────────────────────────────────────────────────────────────────────────────┐│
+    │     │  QUESTION_CLASSIFICATION_PROMPT                                                 ││
+    │     │  ┌───────────┐  ┌───────────┐  ┌───────────┐                                   ││
+    │     │  │  GLOBAL   │  │  LOCAL    │  │  HYBRID   │                                   ││
+    │     │  │           │  │           │  │           │                                   ││
+    │     │  │ Trends,   │  │ Specific  │  │ Why/How,  │                                   ││
+    │     │  │ patterns, │  │ creative, │  │ analysis, │                                   ││
+    │     │  │ industry  │  │ lookup    │  │ comparison│                                   ││
+    │     │  │           │  │           │  │           │                                   ││
+    │     │  │ Keywords: │  │ Keywords: │  │ Keywords: │                                   ││
+    │     │  │ most,     │  │ this,     │  │ why,      │                                   ││
+    │     │  │ trends,   │  │ specific, │  │ how,      │                                   ││
+    │     │  │ common    │  │ ID        │  │ effective │                                   ││
+    │     │  └─────┬─────┘  └─────┬─────┘  └─────┬─────┘                                   ││
+    │     └────────┼──────────────┼──────────────┼─────────────────────────────────────────┘│
+    │              │              │              │                                           │
+    │              ▼              ▼              ▼                                           │
+    │     ┌───────────────┐ ┌───────────────┐ ┌───────────────────────────────────────────┐ │
+    │     │ GLOBAL SEARCH │ │ LOCAL SEARCH  │ │ PARALLEL EXECUTION                        │ │
+    │     │ (global_      │ │               │ │ asyncio.gather(global_task, local_task)   │ │
+    │     │  search.py)   │ │ Neo4j +       │ └───────────────────────────────────────────┘ │
+    │     │               │ │ Qdrant        │                                               │
+    │     │ Search        │ │               │                                               │
+    │     │ community_    │ │ 1. Cypher     │                                               │
+    │     │ summaries     │ │    traversal  │                                               │
+    │     │ in Qdrant     │ │ 2. Semantic   │                                               │
+    │     │               │ │    search     │                                               │
+    │     │ Returns:      │ │               │                                               │
+    │     │ GlobalContext │ │ Returns:      │                                               │
+    │     │ • communities │ │ LocalResult   │                                               │
+    │     │ • patterns    │ │ • nodes       │                                               │
+    │     │ • confidence  │ │ • paths       │                                               │
+    │     └───────────────┘ └───────────────┘                                               │
+    └─────────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  │
+                                                  ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  4. PATH REASONING (path_retriever.py, path_ranker.py, path_interpreter.py)             │
+    │                                                                                         │
+    │     Path Retrieval:                          Path Ranking:                              │
+    │     ┌──────────────────────────────────┐     ┌──────────────────────────────────────┐  │
+    │     │ Multi-hop Traversal (1-5 hops)   │     │ Scoring Factors:                     │  │
+    │     │                                  │     │ • Semantic alignment with question   │  │
+    │     │ Important Path Patterns:         │     │ • Path length (shorter = higher)     │  │
+    │     │ • Creative → Hook → Emotion      │     │ • Node relevance                     │  │
+    │     │ • Creative → Speaker → Object    │     │ • Relationship strength              │  │
+    │     │ • SceneNode → TextNode           │     │                                      │  │
+    │     │ • Hook → CTA (persuasion flow)   │     │ Top-K Selection: default 10          │  │
+    │     └──────────────────────────────────┘     └──────────────────────────────────────┘  │
+    │                                                                                         │
+    │     Path Interpretation:                                                                │
+    │     ┌─────────────────────────────────────────────────────────────────────────────────┐│
+    │     │ Input: (Creative: Product Ad) -[STARTS_WITH]-> (Hook: Question) -[EVOKES]->    ││
+    │     │        (Emotion: Curiosity)                                                     ││
+    │     │                                                                                 ││
+    │     │ Output: "The product ad uses a question-based hook that effectively evokes     ││
+    │     │         curiosity in viewers, creating engagement through psychological        ││
+    │     │         intrigue before presenting the product."                               ││
+    │     └─────────────────────────────────────────────────────────────────────────────────┘│
+    └─────────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  │
+                                                  ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  5. CONTEXT AGGREGATION (context_aggregator.py)                                         │
+    │                                                                                         │
+    │     Sources Merged:                          Processing:                                │
+    │     ┌──────────────────────────────────┐     ┌──────────────────────────────────────┐  │
+    │     │ • global_summaries (communities) │     │ 1. Deduplication by entity_id        │  │
+    │     │ • local_nodes (graph results)    │     │ 2. Relevance weighting               │  │
+    │     │ • path_insights (interpreted)    │     │ 3. Source tracking (for citations)   │  │
+    │     │ • cross_modal_connections        │     │ 4. Confidence scoring                │  │
+    │     └──────────────────────────────────┘     │ 5. Format for LLM                    │  │
+    │                                              └──────────────────────────────────────┘  │
+    │     Output: AggregatedContext                                                          │
+    │     ├── formatted_context (string for LLM)                                             │
+    │     ├── sources_used (list for citations)                                              │
+    │     ├── confidence (0.0 - 1.0)                                                         │
+    │     ├── dominant_patterns                                                              │
+    │     └── coverage_score                                                                 │
+    └─────────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  │
+                                                  ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  6. ANSWER GENERATION (answer_generator.py)                                             │
+    │     📊 Model: gemini-1.5-flash                                                          │
+    │                                                                                         │
+    │     GROUNDED_ANSWER_PROMPT:                                                             │
+    │     ┌─────────────────────────────────────────────────────────────────────────────────┐│
+    │     │ Critical Instructions:                                                          ││
+    │     │ 1. ONLY use information from the provided context                               ││
+    │     │ 2. Cite specific sources using [Source: X] format                               ││
+    │     │ 3. If data insufficient, say "I don't have enough data"                         ││
+    │     │ 4. Be specific and actionable                                                   ││
+    │     │ 5. Never make up or infer information not in the context                        ││
+    │     └─────────────────────────────────────────────────────────────────────────────────┘│
+    │                                                                                         │
+    │     Grounding Validation:                    Citation Extraction:                       │
+    │     ┌──────────────────────────────────┐     ┌──────────────────────────────────────┐  │
+    │     │ Checks:                          │     │ Pattern: [Source: X]                 │  │
+    │     │ • Citations present (+0.3)       │     │                                      │  │
+    │     │ • Context mentions (+0.1)        │     │ Types:                               │  │
+    │     │ • Answer length (+0.2)           │     │ • [Source: community_1]              │  │
+    │     │ • Limitation acknowledgment      │     │ • [Source: path_3]                   │  │
+    │     │ • No hallucination markers       │     │ • [Source: creative_xyz]             │  │
+    │     │                                  │     │ • [Source: cross_modal]              │  │
+    │     │ Markers to avoid:                │     └──────────────────────────────────────┘  │
+    │     │ • "typically", "usually"         │                                               │
+    │     │ • "studies show"                 │                                               │
+    │     │ • "it's common knowledge"        │                                               │
+    │     └──────────────────────────────────┘                                               │
+    └─────────────────────────────────────────────┬───────────────────────────────────────────┘
+                                                  │
+                                                  ▼
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │  7. QUERY RESULT                                                                        │
+    │                                                                                         │
+    │     QueryResult:                              QueryMetrics:                             │
+    │     ┌──────────────────────────────────┐     ┌──────────────────────────────────────┐  │
+    │     │ • answer (grounded text)         │     │ • total_time_ms                      │  │
+    │     │ • success (bool)                 │     │ • nodes_visited                      │  │
+    │     │ • pipeline_type (mm_graph_rag)   │     │ • modalities_used                    │  │
+    │     │ • result_count                   │     │ • confidence_score                   │  │
+    │     │ • raw_results (optional)         │     │ • graph_traversal_steps              │  │
+    │     │ • reasoning_path (optional)      │     │ • communities_searched               │  │
+    │     │ • visual_context (optional)      │     │ • paths_evaluated                    │  │
+    │     │ • metrics                        │     └──────────────────────────────────────┘  │
+    │     └──────────────────────────────────┘                                               │
+    └─────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+┌─────────────────────────────────────────────────────────────────────────────────────────────┐
+│                              ЧАСТЬ 3: OBSERVABILITY                                         │
+│                              (Трассировка и мониторинг)                                     │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+
+    QueryTracer (query_tracer.py):
+    ┌─────────────────────────────────────────────────────────────────────────────────────────┐
+    │                                                                                         │
+    │  Trace Steps:                                                                           │
+    │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐   │
+    │  │ QUESTION    │  │ QUERY       │  │ SEARCH_MODE │  │ PATH        │  │ ANSWER      │   │
+    │  │ ANALYSIS    │→ │ REWRITE     │→ │ CLASSIF.    │→ │ RETRIEVAL   │→ │ GENERATION  │   │
+    │  │             │  │             │  │             │  │             │  │             │   │
+    │  │ intent,     │  │ sub_qs,     │  │ mode,       │  │ paths,      │  │ confidence, │   │
+    │  │ entities    │  │ terms       │  │ communities │  │ ranked      │  │ grounding   │   │
+    │  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘   │
+    │                                                                                         │
+    │  Each step records:                                                                     │
+    │  • step_type (enum)                                                                     │
+    │  • start_time / end_time                                                                │
+    │  • input_data / output_data                                                             │
+    │  • success / error                                                                      │
+    │                                                                                         │
+    │  Storage: Redis (optional) for trace persistence                                        │
+    │                                                                                         │
+    └─────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+┌─────────────────────────────────────────────────────────────────────────────────────────────┐
+│                              ТЕХНОЛОГИЧЕСКИЙ СТЕК                                           │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+
+    LLM Models:
+    ├── gemini-2.0-flash-exp    → Vision Analysis, Scene Graph Extraction
+    ├── gemini-1.5-flash        → Normalization, Query Processing, Answer Generation
+    └── text-embedding-004      → Semantic Embeddings (768-dim)
+
+    Databases:
+    ├── Neo4j 5.x              → Knowledge Graph (nodes, relationships, communities)
+    ├── Qdrant                  → Vector Search (assets, community summaries)
+    └── Redis                   → Caching (queries, sessions, traces)
+
+    Processing:
+    ├── OpenCV (cv2)           → Video frame extraction, scene detection
+    ├── NetworkX               → Graph export, Louvain community detection
+    ├── graspologic            → Hierarchical Leiden algorithm
+    └── NumPy                  → Numerical operations
+
+    API Framework:
+    ├── FastAPI                → REST API endpoints
+    ├── Celery                 → Async task queue (background processing)
+    └── structlog              → Structured logging
+
+    Storage:
+    └── MinIO/S3               → Object storage (videos, images, thumbnails)
+
+
+╔═══════════════════════════════════════════════════════════════════════════════════════════╗
+║                                    END OF DOCUMENTATION                                    ║
+║                          Based on MMGraphRAG Paper (arxiv 2507.20804)                      ║
+╚═══════════════════════════════════════════════════════════════════════════════════════════╝
+

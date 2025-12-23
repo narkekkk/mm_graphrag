@@ -1,0 +1,121 @@
+# CTA (Call-to-Action) Taxonomy for Creative Analysis
+# Types of calls-to-action in advertising creatives
+
+version: "1.0"
+category: ctas
+
+tags:
+  # CTA Types
+  - id: CTA_SHOP_NOW
+    display_name: Shop Now
+    aliases: [shop now, buy now, purchase, order now, get it now]
+    description: Direct purchase CTA
+    
+  - id: CTA_LEARN_MORE
+    display_name: Learn More
+    aliases: [learn more, find out more, discover, explore]
+    description: Information-seeking CTA
+    
+  - id: CTA_SIGN_UP
+    display_name: Sign Up
+    aliases: [sign up, register, join, create account, subscribe]
+    description: Registration CTA
+    
+  - id: CTA_FREE_TRIAL
+    display_name: Free Trial
+    aliases: [free trial, try free, start free, try it free]
+    description: Free trial offer CTA
+    
+  - id: CTA_DOWNLOAD
+    display_name: Download
+    aliases: [download, get the app, install, download now]
+    description: Download/install CTA
+    
+  - id: CTA_GET_STARTED
+    display_name: Get Started
+    aliases: [get started, start now, begin, start today]
+    description: Getting started CTA
+    
+  - id: CTA_CLAIM_OFFER
+    display_name: Claim Offer
+    aliases: [claim offer, get deal, claim discount, redeem]
+    description: Offer claiming CTA
+    
+  - id: CTA_CONTACT
+    display_name: Contact Us
+    aliases: [contact us, get in touch, reach out, call now]
+    description: Contact CTA
+    
+  - id: CTA_BOOK
+    display_name: Book/Schedule
+    aliases: [book now, schedule, reserve, make appointment]
+    description: Booking/scheduling CTA
+    
+  - id: CTA_WATCH
+    display_name: Watch/View
+    aliases: [watch now, view, see more, watch video]
+    description: Video/content viewing CTA
+    
+  - id: CTA_SWIPE
+    display_name: Swipe Up/Link
+    aliases: [swipe up, link in bio, click link, tap here]
+    description: Platform-specific link CTA
+
+  # Urgency Level
+  - id: URGENCY_HIGH
+    display_name: High Urgency
+    aliases: [limited time, ending soon, last chance, hurry, now]
+    description: High urgency messaging
+    
+  - id: URGENCY_MEDIUM
+    display_name: Medium Urgency
+    aliases: [dont miss, act now, today only, special offer]
+    description: Medium urgency messaging
+    
+  - id: URGENCY_LOW
+    display_name: Low Urgency
+    aliases: [whenever ready, at your pace, no rush]
+    description: Low or no urgency messaging
+
+  # Incentive Type
+  - id: INCENTIVE_DISCOUNT
+    display_name: Discount/Sale
+    aliases: [discount, sale, off, percent off, save]
+    description: Discount or sale incentive
+    
+  - id: INCENTIVE_FREE_SHIPPING
+    display_name: Free Shipping
+    aliases: [free shipping, free delivery, ships free]
+    description: Free shipping incentive
+    
+  - id: INCENTIVE_BONUS
+    display_name: Bonus/Gift
+    aliases: [bonus, free gift, extra, included]
+    description: Bonus or gift incentive
+    
+  - id: INCENTIVE_GUARANTEE
+    display_name: Guarantee
+    aliases: [guarantee, money back, risk free, satisfaction]
+    description: Guarantee or risk reversal
+
+  # CTA Format
+  - id: FORMAT_BUTTON
+    display_name: Button CTA
+    aliases: [button, clickable, tap]
+    description: Visual button CTA
+    
+  - id: FORMAT_TEXT
+    display_name: Text Overlay
+    aliases: [text, overlay, caption]
+    description: Text overlay CTA
+    
+  - id: FORMAT_VERBAL
+    display_name: Verbal CTA
+    aliases: [verbal, spoken, said, voice]
+    description: Spoken CTA
+    
+  - id: FORMAT_END_CARD
+    display_name: End Card
+    aliases: [end card, outro, final screen, closing]
+    description: End card CTA
+

@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MMGraphRAG Pipeline - Детальная визуализация</title>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            color: #e0e0e0;
+        }
+        
+        h1 {
+            text-align: center;
+            color: #00d9ff;
+            text-shadow: 0 0 20px rgba(0, 217, 255, 0.5);
+            margin-bottom: 10px;
+        }
+        
+        .subtitle {
+            text-align: center;
+            color: #8892b0;
+            margin-bottom: 30px;
+        }
+        
+        .container {
+            max-width: 1800px;
+            margin: 0 auto;
+        }
+        
+        .diagram-container {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 15px;
+            padding: 30px;
+            margin-bottom: 30px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            overflow-x: auto;
+        }
+        
+        .diagram-title {
+            color: #00d9ff;
+            font-size: 1.5em;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid rgba(0, 217, 255, 0.3);
+        }
+        
+        .mermaid {
+            background: transparent;
+        }
+        
+        .legend {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            margin-top: 30px;
+        }
+        
+        .legend-item {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            padding: 20px;
+            border-left: 4px solid;
+        }
+        
+        .legend-item.input { border-color: #4ecdc4; }
+        .legend-item.processing { border-color: #ff6b6b; }
+        .legend-item.extraction { border-color: #feca57; }
+        .legend-item.storage { border-color: #48dbfb; }
+        .legend-item.query { border-color: #a29bfe; }
+        .legend-item.output { border-color: #00d9ff; }
+        
+        .legend-item h3 {
+            margin-top: 0;
+            color: inherit;
+        }
+        
+        .legend-item.input h3 { color: #4ecdc4; }
+        .legend-item.processing h3 { color: #ff6b6b; }
+        .legend-item.extraction h3 { color: #feca57; }
+        .legend-item.storage h3 { color: #48dbfb; }
+        .legend-item.query h3 { color: #a29bfe; }
+        .legend-item.output h3 { color: #00d9ff; }
+        
+        .tech-stack {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        
+        .tech-badge {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 4px 10px;
+            border-radius: 15px;
+            font-size: 0.85em;
+            color: #fff;
+        }
+        
+        .stats-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+        
+        .stat-card {
+            background: linear-gradient(135deg, rgba(0, 217, 255, 0.1), rgba(0, 217, 255, 0.05));
+            border-radius: 10px;
+            padding: 20px;
+            text-align: center;
+            border: 1px solid rgba(0, 217, 255, 0.2);
+        }
+        
+        .stat-card .number {
+            font-size: 2.5em;
+            font-weight: bold;
+            color: #00d9ff;
+        }
+        
+        .stat-card .label {
+            color: #8892b0;
+            font-size: 0.9em;
+        }
+        
+        .section-divider {
+            height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(0, 217, 255, 0.5), transparent);
+            margin: 40px 0;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+        }
+        
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        th {
+            background: rgba(0, 217, 255, 0.1);
+            color: #00d9ff;
+        }
+        
+        tr:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
+        
+        code {
+            background: rgba(0, 0, 0, 0.3);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'Fira Code', monospace;
+            color: #feca57;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎯 MMGraphRAG Pipeline</h1>
+        <p class="subtitle">Multimodal Graph RAG для анализа рекламных креативов | Полная архитектура системы</p>
+        
+        <!-- Statistics -->
+        <div class="stats-container">
+            <div class="stat-card">
+                <div class="number">15+</div>
+                <div class="label">Сервисов</div>
+            </div>
+            <div class="stat-card">
+                <div class="number">3</div>
+                <div class="label">LLM Модели</div>
+            </div>
+            <div class="stat-card">
+                <div class="number">3</div>
+                <div class="label">Базы данных</div>
+            </div>
+            <div class="stat-card">
+                <div class="number">8</div>
+                <div class="label">Этапов обработки</div>
+            </div>
+            <div class="stat-card">
+                <div class="number">12</div>
+                <div class="label">Типов узлов графа</div>
+            </div>
+        </div>
+        
+        <div class="section-divider"></div>
+        
+        <!-- Main Pipeline Diagram -->
+        <div class="diagram-container">
+            <div class="diagram-title">📊 Полный пайплайн обработки креатива</div>
+            <div class="mermaid">
+flowchart TB
+    subgraph INPUT["📥 1. INPUT STAGE"]
+        A[("🎬 Video/Image Upload")] --> B["File Validation<br/><small>MIME type check</small>"]
+        B --> C{"Media Type?"}
+    end
+    
+    subgraph VIDEO_PROC["🎞️ 2. VIDEO PROCESSING"]
+        C -->|Video| D["VideoProcessor<br/><small>video_processor.py</small>"]
+        D --> E["Keyframe Extraction<br/><small>OpenCV cv2</small>"]
+        E --> F["Scene Change Detection<br/><small>Frame diff analysis</small>"]
+        F --> G["Keyframe Selection<br/><small>4-8 frames</small>"]
+        G --> H["Frame Encoding<br/><small>JPEG 80% quality</small>"]
+    end
+    
+    subgraph IMAGE_PROC["🖼️ IMAGE PROCESSING"]
+        C -->|Image| I["Base64 Encoding<br/><small>Direct processing</small>"]
+    end
+    
+    subgraph VISION["🔮 3. VISION ANALYSIS"]
+        H --> J["VisionAnalyzer<br/><small>vision_analyzer.py</small>"]
+        I --> J
+        J --> K["Gemini 2.0 Flash<br/><small>Multi-frame prompt</small>"]
+        K --> L["ExtractedAssets<br/><small>Structured JSON</small>"]
+    end
+    
+    subgraph MM_EXTRACTION["🧠 4. MULTIMODAL EXTRACTION"]
+        L --> M["MMGraphRAGService<br/><small>mm_graph_rag.py</small>"]
+        
+        subgraph SCENE["4a. Scene Graph"]
+            M --> N["Scene Graph Extraction<br/><small>SCENE_GRAPH_EXTRACTION_PROMPT</small>"]
+            N --> O["SceneNodes<br/><small>person|object|text|graphic</small>"]
+            N --> P["SceneEdges<br/><small>spatial relations</small>"]
+            N --> Q["Scene Summary<br/><small>attention flow, style</small>"]
+        end
+        
+        subgraph TEXT_KG["4b. Text Knowledge"]
+            M --> R["Text Knowledge Extraction<br/><small>TEXT_KNOWLEDGE_EXTRACTION_PROMPT</small>"]
+            R --> S["TextNodes<br/><small>hook|claim|cta|testimonial</small>"]
+            R --> T["TextEdges<br/><small>narrative relations</small>"]
+            R --> U["Narrative Structure<br/><small>persuasion flow</small>"]
+        end
+        
+        subgraph CROSS["4c. Cross-Modal"]
+            O --> V["Cross-Modal Linker<br/><small>CROSS_MODAL_LINKING_PROMPT</small>"]
+            S --> V
+            V --> W["Cross-Modal Links<br/><small>illustrates|demonstrates|reinforces</small>"]
+        end
+    end
+    
+    subgraph NORM["🏷️ 5. NORMALIZATION"]
+        L --> X["TagNormalizer<br/><small>normalizer.py</small>"]
+        X --> Y["TaxonomyLoader<br/><small>YAML configs</small>"]
+        Y --> Z["Direct Lookup<br/><small>Exact matching</small>"]
+        Z --> AA["Gemini Flash<br/><small>Fuzzy matching</small>"]
+        AA --> AB["NormalizedTags<br/><small>Canonical IDs</small>"]
+    end
+    
+    subgraph EMBED["🔢 6. EMBEDDING"]
+        AB --> AC["EmbeddingService<br/><small>embedder.py</small>"]
+        AC --> AD["Gemini Embedding API<br/><small>text-embedding-004</small>"]
+        AD --> AE["768-dim vectors<br/><small>retrieval_document task</small>"]
+    end
+    
+    subgraph GRAPH["📊 7. KNOWLEDGE GRAPH"]
+        direction TB
+        O --> AF["Neo4j Client<br/><small>neo4j.py</small>"]
+        P --> AF
+        S --> AF
+        T --> AF
+        W --> AF
+        AB --> AF
+        
+        AF --> AG[("Neo4j Graph DB")]
+        
+        AG --> AH["Creative Node<br/><small>id, file_name, pipeline</small>"]
+        AG --> AI["SceneNode<br/><small>type, label, region</small>"]
+        AG --> AJ["TextNode<br/><small>type, content, sentiment</small>"]
+        AG --> AK["Legacy Nodes<br/><small>Hook, Speaker, Object...</small>"]
+        AG --> AL["Type Nodes<br/><small>HookType, EmotionType...</small>"]
+    end
+    
+    subgraph COMMUNITY["🔍 8. COMMUNITY DETECTION"]
+        AG --> AM["CommunityDetector<br/><small>community_detector.py</small>"]
+        AM --> AN["NetworkX Export<br/><small>Graph conversion</small>"]
+        AN --> AO{"Algorithm?"}
+        AO -->|Louvain| AP["louvain_communities<br/><small>Multi-resolution</small>"]
+        AO -->|Leiden| AQ["hierarchical_leiden<br/><small>graspologic</small>"]
+        AP --> AR["HierarchyTree<br/><small>3 levels</small>"]
+        AQ --> AR
+        AR --> AS["Store Communities<br/><small>BELONGS_TO, PART_OF</small>"]
+    end
+    
+    subgraph SUMMARIZE["📝 9. SUMMARIZATION"]
+        AS --> AT["CommunitySummarizer<br/><small>community_summarizer.py</small>"]
+        AT --> AU["Gemini Flash<br/><small>Summary generation</small>"]
+        AU --> AV["CommunitySummary<br/><small>theme, patterns, insights</small>"]
+    end
+    
+    subgraph VECTOR_DB["💾 10. VECTOR STORAGE"]
+        AE --> AW["Qdrant Client<br/><small>qdrant.py</small>"]
+        AV --> AX["Summary Embeddings<br/><small>community_summaries collection</small>"]
+        AW --> AY[("Qdrant Vector DB")]
+        AX --> AY
+    end
+
+    style INPUT fill:#1a3a2f,stroke:#4ecdc4
+    style VIDEO_PROC fill:#3a1a1a,stroke:#ff6b6b
+    style IMAGE_PROC fill:#3a1a1a,stroke:#ff6b6b
+    style VISION fill:#3a2a1a,stroke:#feca57
+    style MM_EXTRACTION fill:#3a2a1a,stroke:#feca57
+    style NORM fill:#3a2a1a,stroke:#feca57
+    style EMBED fill:#1a2a3a,stroke:#48dbfb
+    style GRAPH fill:#1a2a3a,stroke:#48dbfb
+    style COMMUNITY fill:#2a1a3a,stroke:#a29bfe
+    style SUMMARIZE fill:#2a1a3a,stroke:#a29bfe
+    style VECTOR_DB fill:#1a2a3a,stroke:#48dbfb
+            </div>
+        </div>
+        
+        <div class="section-divider"></div>
+        
+        <!-- Query Pipeline Diagram -->
+        <div class="diagram-container">
+            <div class="diagram-title">🔍 Пайплайн обработки запросов (Query Pipeline)</div>
+            <div class="mermaid">
+flowchart TB
+    subgraph QUERY_INPUT["❓ QUERY INPUT"]
+        Q1["User Question<br/><small>Natural language query</small>"]
+    end
+    
+    subgraph ANALYSIS["📋 11a. QUESTION ANALYSIS"]
+        Q1 --> Q2["QuestionAnalyzer<br/><small>question_analyzer.py</small>"]
+        Q2 --> Q3["Intent Classification<br/><small>count|compare|explain|find|trend</small>"]
+        Q2 --> Q4["Entity Extraction<br/><small>competitors, products, attributes</small>"]
+        Q2 --> Q5["Temporal Detection<br/><small>current|historical|all_time</small>"]
+        Q2 --> Q6["Schema Coverage<br/><small>Can we answer?</small>"]
+    end
+    
+    subgraph REWRITE["✏️ 11b. QUERY REWRITING"]
+        Q3 --> Q7["QueryRewriter<br/><small>query_rewriter.py</small>"]
+        Q7 --> Q8["Query Decomposition<br/><small>Sub-questions</small>"]
+        Q7 --> Q9["Term Normalization<br/><small>Synonym mapping</small>"]
+    end
+    
+    subgraph HYBRID["🔀 11c. HYBRID SEARCH"]
+        Q8 --> Q10["HybridSearch<br/><small>hybrid_search.py</small>"]
+        Q10 --> Q11{"Search Mode<br/>Classification"}
+        
+        Q11 -->|GLOBAL| Q12["GlobalSearch<br/><small>global_search.py</small>"]
+        Q12 --> Q13["Community Summary Search<br/><small>Qdrant semantic search</small>"]
+        Q13 --> Q14["GlobalContext<br/><small>communities, patterns</small>"]
+        
+        Q11 -->|LOCAL| Q15["Local Graph Search<br/><small>Neo4j traversal</small>"]
+        Q15 --> Q16["Semantic Asset Search<br/><small>Qdrant similarity</small>"]
+        Q16 --> Q17["LocalResult<br/><small>nodes, paths</small>"]
+        
+        Q11 -->|HYBRID| Q18["Parallel Execution<br/><small>asyncio.gather</small>"]
+        Q18 --> Q14
+        Q18 --> Q17
+    end
+    
+    subgraph PATH["🛤️ 11d. PATH REASONING"]
+        Q17 --> Q19["PathRetriever<br/><small>path_retriever.py</small>"]
+        Q19 --> Q20["Multi-hop Traversal<br/><small>1-5 hops</small>"]
+        Q20 --> Q21["Path Patterns<br/><small>Creative→Hook→Emotion</small>"]
+        
+        Q21 --> Q22["PathRanker<br/><small>path_ranker.py</small>"]
+        Q22 --> Q23["Relevance Scoring<br/><small>Semantic alignment</small>"]
+        
+        Q23 --> Q24["PathInterpreter<br/><small>path_interpreter.py</small>"]
+        Q24 --> Q25["Natural Language Insights<br/><small>Path explanation</small>"]
+    end
+    
+    subgraph AGGREGATE["🔗 11e. CONTEXT AGGREGATION"]
+        Q14 --> Q26["ContextAggregator<br/><small>context_aggregator.py</small>"]
+        Q17 --> Q26
+        Q25 --> Q26
+        Q26 --> Q27["Deduplication<br/><small>Entity merging</small>"]
+        Q26 --> Q28["Source Tracking<br/><small>Citation preparation</small>"]
+        Q26 --> Q29["Confidence Scoring<br/><small>Coverage assessment</small>"]
+        Q27 --> Q30["AggregatedContext<br/><small>Unified context</small>"]
+    end
+    
+    subgraph ANSWER["💬 11f. ANSWER GENERATION"]
+        Q30 --> Q31["GroundedAnswerGenerator<br/><small>answer_generator.py</small>"]
+        Q31 --> Q32["Gemini Flash<br/><small>GROUNDED_ANSWER_PROMPT</small>"]
+        Q32 --> Q33["Citation Injection<br/><small>[Source: X] format</small>"]
+        Q33 --> Q34["Grounding Validation<br/><small>Hallucination check</small>"]
+        Q34 --> Q35["GroundedAnswer<br/><small>answer, confidence, citations</small>"]
+    end
+    
+    subgraph TRACE["📊 OBSERVABILITY"]
+        Q2 -.-> QT1["QueryTracer<br/><small>query_tracer.py</small>"]
+        Q10 -.-> QT1
+        Q19 -.-> QT1
+        Q31 -.-> QT1
+        QT1 --> QT2["Trace Steps<br/><small>Timing, results</small>"]
+    end
+    
+    subgraph OUTPUT["📤 QUERY RESULT"]
+        Q35 --> QR["QueryResult<br/><small>answer, metrics, reasoning</small>"]
+    end
+
+    style QUERY_INPUT fill:#1a3a2f,stroke:#4ecdc4
+    style ANALYSIS fill:#2a1a3a,stroke:#a29bfe
+    style REWRITE fill:#2a1a3a,stroke:#a29bfe
+    style HYBRID fill:#3a2a1a,stroke:#feca57
+    style PATH fill:#3a2a1a,stroke:#feca57
+    style AGGREGATE fill:#1a2a3a,stroke:#48dbfb
+    style ANSWER fill:#1a3a3a,stroke:#00d9ff
+    style TRACE fill:#2a2a2a,stroke:#666
+    style OUTPUT fill:#1a3a3a,stroke:#00d9ff
+            </div>
+        </div>
+        
+        <div class="section-divider"></div>
+        
+        <!-- Data Flow Diagram -->
+        <div class="diagram-container">
+            <div class="diagram-title">🗄️ Архитектура хранения данных</div>
+            <div class="mermaid">
+flowchart LR
+    subgraph NEO4J["Neo4j Graph Database"]
+        N1[("Creative")]
+        N2[("SceneNode")]
+        N3[("TextNode")]
+        N4[("Community")]
+        N5[("Hook")]
+        N6[("Speaker")]
+        N7[("Object")]
+        N8[("Emotion")]
+        N9[("CTA")]
+        N10[("HookType")]
+        N11[("EmotionType")]
+        
+        N1 -->|HAS_SCENE_ELEMENT| N2
+        N1 -->|HAS_TEXT_ELEMENT| N3
+        N1 -->|STARTS_WITH| N5
+        N1 -->|FEATURES| N6
+        N1 -->|SHOWS| N7
+        N1 -->|EVOKES| N8
+        N1 -->|ENDS_WITH| N9
+        
+        N2 -->|CROSS_MODAL_*| N3
+        N2 -->|SCENE_*| N2
+        N3 -->|TEXT_*| N3
+        
+        N5 -->|IS_TYPE| N10
+        N8 -->|IS_TYPE| N11
+        
+        N2 -->|BELONGS_TO| N4
+        N3 -->|BELONGS_TO| N4
+        N4 -->|PART_OF| N4
+    end
+    
+    subgraph QDRANT["Qdrant Vector Database"]
+        Q1[("creatives<br/><small>Asset embeddings</small>")]
+        Q2[("community_summaries<br/><small>Summary embeddings</small>")]
+    end
+    
+    subgraph REDIS["Redis Cache"]
+        R1["Query Cache"]
+        R2["Session Data"]
+    end
+    
+    subgraph STORAGE["Object Storage"]
+        S1["MinIO/S3"]
+        S1 --> S2["Video Files"]
+        S1 --> S3["Image Files"]
+        S1 --> S4["Thumbnails"]
+    end
+
+    style NEO4J fill:#1a2a3a,stroke:#48dbfb
+    style QDRANT fill:#2a1a3a,stroke:#a29bfe
+    style REDIS fill:#3a1a1a,stroke:#ff6b6b
+    style STORAGE fill:#1a3a2f,stroke:#4ecdc4
+            </div>
+        </div>
+        
+        <div class="section-divider"></div>
+        
+        <!-- Legend -->
+        <h2 style="color: #00d9ff;">📚 Детальное описание компонентов</h2>
+        
+        <div class="legend">
+            <div class="legend-item input">
+                <h3>📥 Input Stage</h3>
+                <p>Загрузка и валидация медиафайлов. Поддержка MP4, MOV, JPG, PNG, WebP.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">FastAPI</span>
+                    <span class="tech-badge">Python-magic</span>
+                    <span class="tech-badge">aiofiles</span>
+                </div>
+            </div>
+            
+            <div class="legend-item processing">
+                <h3>🎞️ Video Processing</h3>
+                <p>Извлечение ключевых кадров с помощью детекции смены сцен. Оптимизация под анализ через keyframe extraction.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">OpenCV (cv2)</span>
+                    <span class="tech-badge">NumPy</span>
+                    <span class="tech-badge">ThreadPoolExecutor</span>
+                </div>
+                <p><code>_extract_keyframes_sync()</code> - синхронное извлечение кадров</p>
+            </div>
+            
+            <div class="legend-item extraction">
+                <h3>🔮 Vision Analysis</h3>
+                <p>Глубокий анализ визуального контента с извлечением маркетинговых элементов.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">Gemini 2.0 Flash</span>
+                    <span class="tech-badge">JSON Mode</span>
+                    <span class="tech-badge">Base64</span>
+                </div>
+                <p>Модель: <code>gemini-2.0-flash-exp</code></p>
+            </div>
+            
+            <div class="legend-item extraction">
+                <h3>🧠 Multimodal Extraction</h3>
+                <p>Параллельное извлечение Scene Graph и Text Knowledge Graph с cross-modal linking.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">Scene Graph</span>
+                    <span class="tech-badge">Text KG</span>
+                    <span class="tech-badge">Cross-Modal Links</span>
+                </div>
+                <p>Типы связей: <code>CROSS_MODAL_ILLUSTRATES</code>, <code>CROSS_MODAL_REINFORCES</code></p>
+            </div>
+            
+            <div class="legend-item storage">
+                <h3>📊 Knowledge Graph (Neo4j)</h3>
+                <p>Граф знаний с иерархической структурой узлов и связей.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">Neo4j 5.x</span>
+                    <span class="tech-badge">Cypher</span>
+                    <span class="tech-badge">APOC</span>
+                </div>
+                <p>12+ типов узлов, 20+ типов связей</p>
+            </div>
+            
+            <div class="legend-item query">
+                <h3>🔍 Community Detection</h3>
+                <p>Иерархическое выявление сообществ для global search.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">NetworkX</span>
+                    <span class="tech-badge">Louvain</span>
+                    <span class="tech-badge">Leiden (graspologic)</span>
+                </div>
+                <p>3 уровня иерархии с различными разрешениями</p>
+            </div>
+            
+            <div class="legend-item storage">
+                <h3>🔢 Embedding & Vector DB</h3>
+                <p>Семантические эмбеддинги для similarity search.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">Gemini Embedding</span>
+                    <span class="tech-badge">Qdrant</span>
+                    <span class="tech-badge">768-dim vectors</span>
+                </div>
+                <p>Модель: <code>text-embedding-004</code></p>
+            </div>
+            
+            <div class="legend-item query">
+                <h3>🔀 Hybrid Search</h3>
+                <p>Комбинация global (community summaries) и local (graph traversal) поиска.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">Global Search</span>
+                    <span class="tech-badge">Local Search</span>
+                    <span class="tech-badge">Parallel Execution</span>
+                </div>
+                <p>Автоматическая классификация режима поиска</p>
+            </div>
+            
+            <div class="legend-item query">
+                <h3>🛤️ Path Reasoning</h3>
+                <p>Multi-hop reasoning через граф знаний.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">PathRetriever</span>
+                    <span class="tech-badge">PathRanker</span>
+                    <span class="tech-badge">PathInterpreter</span>
+                </div>
+                <p>До 5 hops, ranking по relevance</p>
+            </div>
+            
+            <div class="legend-item output">
+                <h3>💬 Answer Generation</h3>
+                <p>Grounded answers с citations и hallucination prevention.</p>
+                <div class="tech-stack">
+                    <span class="tech-badge">Gemini Flash</span>
+                    <span class="tech-badge">Citation Injection</span>
+                    <span class="tech-badge">Grounding Validation</span>
+                </div>
+                <p>Формат: <code>[Source: community_1]</code></p>
+            </div>
+        </div>
+        
+        <div class="section-divider"></div>
+        
+        <!-- Technology Stack Table -->
+        <h2 style="color: #00d9ff;">🛠️ Полный технологический стек</h2>
+        
+        <table>
+            <thead>
+                <tr>
+                    <th>Категория</th>
+                    <th>Технология</th>
+                    <th>Назначение</th>
+                    <th>Файл/Модуль</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td rowspan="3">🤖 LLM Models</td>
+                    <td><code>gemini-2.0-flash-exp</code></td>
+                    <td>Vision Analysis, Scene Graph Extraction</td>
+                    <td>vision_analyzer.py, mm_graph_rag.py</td>
+                </tr>
+                <tr>
+                    <td><code>gemini-1.5-flash</code></td>
+                    <td>Normalization, Query Processing, Answer Generation</td>
+                    <td>normalizer.py, answer_generator.py</td>
+                </tr>
+                <tr>
+                    <td><code>text-embedding-004</code></td>
+                    <td>Semantic Embeddings (768-dim)</td>
+                    <td>embedder.py</td>
+                </tr>
+                <tr>
+                    <td rowspan="3">💾 Databases</td>
+                    <td>Neo4j 5.x</td>
+                    <td>Knowledge Graph Storage</td>
+                    <td>db/neo4j.py</td>
+                </tr>
+                <tr>
+                    <td>Qdrant</td>
+                    <td>Vector Similarity Search</td>
+                    <td>db/qdrant.py</td>
+                </tr>
+                <tr>
+                    <td>Redis</td>
+                    <td>Query Caching, Sessions</td>
+                    <td>services/cache.py</td>
+                </tr>
+                <tr>
+                    <td rowspan="4">📦 Processing</td>
+                    <td>OpenCV (cv2)</td>
+                    <td>Video Frame Extraction, Scene Detection</td>
+                    <td>video_processor.py, vision_analyzer.py</td>
+                </tr>
+                <tr>
+                    <td>NetworkX</td>
+                    <td>Graph Export, Community Detection</td>
+                    <td>community_detector.py</td>
+                </tr>
+                <tr>
+                    <td>graspologic</td>
+                    <td>Hierarchical Leiden Algorithm</td>
+                    <td>community_detector.py</td>
+                </tr>
+                <tr>
+                    <td>NumPy</td>
+                    <td>Numerical Operations</td>
+                    <td>*</td>
+                </tr>
+                <tr>
+                    <td rowspan="3">🌐 API Framework</td>
+                    <td>FastAPI</td>
+                    <td>REST API, WebSocket</td>
+                    <td>api/main.py</td>
+                </tr>
+                <tr>
+                    <td>Celery</td>
+                    <td>Async Task Queue</td>
+                    <td>workers/celery_app.py</td>
+                </tr>
+                <tr>
+                    <td>structlog</td>
+                    <td>Structured Logging</td>
+                    <td>*</td>
+                </tr>
+            </tbody>
+        </table>
+        
+        <div class="section-divider"></div>
+        
+        <!-- Services Table -->
+        <h2 style="color: #00d9ff;">📋 Сервисы пайплайна</h2>
+        
+        <table>
+            <thead>
+                <tr>
+                    <th>Сервис</th>
+                    <th>Файл</th>
+                    <th>Основные методы</th>
+                    <th>Описание</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>VisionAnalyzer</td>
+                    <td><code>vision_analyzer.py</code></td>
+                    <td>analyze_video(), analyze_image()</td>
+                    <td>Извлечение маркетинговых элементов из визуального контента</td>
+                </tr>
+                <tr>
+                    <td>VideoProcessor</td>
+                    <td><code>video_processor.py</code></td>
+                    <td>extract_keyframes(), get_metadata()</td>
+                    <td>Обработка видео, извлечение кадров</td>
+                </tr>
+                <tr>
+                    <td>MMGraphRAGService</td>
+                    <td><code>mm_graph_rag.py</code></td>
+                    <td>build_knowledge_graph(), query()</td>
+                    <td>Главный сервис multimodal RAG</td>
+                </tr>
+                <tr>
+                    <td>TagNormalizer</td>
+                    <td><code>normalizer.py</code></td>
+                    <td>normalize(), normalize_asset_description()</td>
+                    <td>Нормализация тегов к таксономии</td>
+                </tr>
+                <tr>
+                    <td>EmbeddingService</td>
+                    <td><code>embedder.py</code></td>
+                    <td>generate_embedding(), search_similar()</td>
+                    <td>Генерация и поиск эмбеддингов</td>
+                </tr>
+                <tr>
+                    <td>CommunityDetector</td>
+                    <td><code>community_detector.py</code></td>
+                    <td>detect_communities(), build_hierarchy()</td>
+                    <td>Выявление сообществ в графе</td>
+                </tr>
+                <tr>
+                    <td>CommunitySummarizer</td>
+                    <td><code>community_summarizer.py</code></td>
+                    <td>summarize_community(), summarize_all()</td>
+                    <td>LLM-суммаризация сообществ</td>
+                </tr>
+                <tr>
+                    <td>GlobalSearch</td>
+                    <td><code>global_search.py</code></td>
+                    <td>search(), answer_global_question()</td>
+                    <td>Поиск по community summaries</td>
+                </tr>
+                <tr>
+                    <td>HybridSearch</td>
+                    <td><code>hybrid_search.py</code></td>
+                    <td>search(), classify_question()</td>
+                    <td>Комбинированный global+local поиск</td>
+                </tr>
+                <tr>
+                    <td>QuestionAnalyzer</td>
+                    <td><code>question_analyzer.py</code></td>
+                    <td>analyze(), check_schema_coverage()</td>
+                    <td>Анализ intent и entities вопроса</td>
+                </tr>
+                <tr>
+                    <td>PathRetriever</td>
+                    <td><code>path_retriever.py</code></td>
+                    <td>find_paths(), find_paths_for_question()</td>
+                    <td>Извлечение путей из графа</td>
+                </tr>
+                <tr>
+                    <td>PathRanker</td>
+                    <td><code>path_ranker.py</code></td>
+                    <td>rank_paths()</td>
+                    <td>Ранжирование путей по релевантности</td>
+                </tr>
+                <tr>
+                    <td>PathInterpreter</td>
+                    <td><code>path_interpreter.py</code></td>
+                    <td>interpret_ranked_paths()</td>
+                    <td>NL интерпретация путей</td>
+                </tr>
+                <tr>
+                    <td>ContextAggregator</td>
+                    <td><code>context_aggregator.py</code></td>
+                    <td>aggregate()</td>
+                    <td>Объединение контекста из всех источников</td>
+                </tr>
+                <tr>
+                    <td>GroundedAnswerGenerator</td>
+                    <td><code>answer_generator.py</code></td>
+                    <td>generate(), validate_grounding()</td>
+                    <td>Генерация ответов с citations</td>
+                </tr>
+                <tr>
+                    <td>QueryTracer</td>
+                    <td><code>query_tracer.py</code></td>
+                    <td>start_trace(), complete_step()</td>
+                    <td>Observability и tracing</td>
+                </tr>
+            </tbody>
+        </table>
+        
+        <div class="section-divider"></div>
+        
+        <div style="text-align: center; padding: 40px; color: #8892b0;">
+            <p>📊 MMGraphRAG Pipeline Visualization</p>
+            <p>Based on arxiv 2507.20804 • Built with Gemini + Neo4j + Qdrant</p>
+        </div>
+    </div>
+    
+    <script>
+        mermaid.initialize({
+            startOnLoad: true,
+            theme: 'dark',
+            themeVariables: {
+                primaryColor: '#1a2a3a',
+                primaryTextColor: '#e0e0e0',
+                primaryBorderColor: '#48dbfb',
+                lineColor: '#48dbfb',
+                secondaryColor: '#2a1a3a',
+                tertiaryColor: '#1a3a2f',
+                background: 'transparent',
+                mainBkg: '#1a2a3a',
+                secondBkg: '#2a1a3a',
+                nodeBorder: '#48dbfb',
+                clusterBkg: 'rgba(255,255,255,0.05)',
+                clusterBorder: 'rgba(255,255,255,0.2)',
+                titleColor: '#00d9ff',
+                edgeLabelBackground: '#1a1a2e',
+                nodeTextColor: '#e0e0e0',
+            },
+            flowchart: {
+                useMaxWidth: true,
+                htmlLabels: true,
+                curve: 'basis',
+                padding: 15,
+                nodeSpacing: 50,
+                rankSpacing: 50,
+            },
+            securityLevel: 'loose',
+        });
+    </script>
+</body>
+</html>
+

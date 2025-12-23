@@ -1,0 +1,177 @@
+# Hook Taxonomy for Creative Analysis
+# Types of attention-grabbing hooks used in advertising
+
+version: "1.0"
+category: hooks
+
+tags:
+  # Question-Based Hooks
+  - id: HOOK_QUESTION_DIRECT
+    display_name: Direct Question
+    aliases: [question, asking, do you, have you ever, are you]
+    description: Directly asks the viewer a question
+    
+  - id: HOOK_QUESTION_RHETORICAL
+    display_name: Rhetorical Question
+    aliases: [rhetorical, obvious answer, you know]
+    description: Question with an obvious or implied answer
+    
+  - id: HOOK_QUESTION_CHALLENGE
+    display_name: Challenge Question
+    aliases: [can you, bet you cant, challenge]
+    description: Questions that challenge the viewer
+
+  # Statement-Based Hooks
+  - id: HOOK_STATEMENT_BOLD
+    display_name: Bold Statement
+    aliases: [bold claim, declaration, announcing]
+    description: Strong declarative statement
+    
+  - id: HOOK_STATEMENT_CONTROVERSIAL
+    display_name: Controversial Statement
+    aliases: [controversial, unpopular opinion, hot take]
+    description: Statement designed to provoke reaction
+    
+  - id: HOOK_STATEMENT_FACT
+    display_name: Fact/Statistic
+    aliases: [did you know, statistic, fact, research shows, studies show]
+    description: Hook using facts or statistics
+
+  # Negative/Problem Hooks
+  - id: HOOK_PROBLEM_PAIN
+    display_name: Pain Point
+    aliases: [pain point, struggle, tired of, frustrated with]
+    description: Addresses a specific pain or problem
+    
+  - id: HOOK_PROBLEM_MISTAKE
+    display_name: Common Mistake
+    aliases: [mistake, wrong, stop doing, dont do this]
+    description: Points out common mistakes
+    
+  - id: HOOK_PROBLEM_WARNING
+    display_name: Warning
+    aliases: [warning, danger, beware, watch out, alert]
+    description: Warns about potential issues
+    
+  - id: HOOK_NEGATIVE_DONT
+    display_name: Don't Do This
+    aliases: [dont, never, stop, avoid]
+    description: Tells viewer what NOT to do
+
+  # Curiosity Hooks
+  - id: HOOK_CURIOSITY_SECRET
+    display_name: Secret/Hidden
+    aliases: [secret, hidden, nobody knows, insider]
+    description: Promises exclusive or hidden information
+    
+  - id: HOOK_CURIOSITY_MYSTERY
+    display_name: Mystery/Tease
+    aliases: [mystery, guess what, you wont believe, wait for it]
+    description: Creates mystery or suspense
+    
+  - id: HOOK_CURIOSITY_REVEAL
+    display_name: Revelation
+    aliases: [reveal, finally, truth about, exposed]
+    description: Promises to reveal something
+
+  # Social Proof Hooks
+  - id: HOOK_SOCIAL_TESTIMONIAL
+    display_name: Testimonial Opening
+    aliases: [testimonial, review, customer says, user story]
+    description: Opens with customer testimonial
+    
+  - id: HOOK_SOCIAL_TREND
+    display_name: Trending/Viral
+    aliases: [trending, viral, everyone is, popular]
+    description: References social trends
+    
+  - id: HOOK_SOCIAL_AUTHORITY
+    display_name: Authority/Expert
+    aliases: [expert says, doctor recommends, professional]
+    description: Uses authority figures
+
+  # Benefit Hooks
+  - id: HOOK_BENEFIT_TRANSFORMATION
+    display_name: Transformation
+    aliases: [before after, transformation, changed my life, results]
+    description: Shows transformation or results
+    
+  - id: HOOK_BENEFIT_QUICK
+    display_name: Quick/Easy Solution
+    aliases: [quick, easy, simple, instant, fast]
+    description: Promises quick or easy results
+    
+  - id: HOOK_BENEFIT_SAVE
+    display_name: Save Money/Time
+    aliases: [save, discount, cheaper, faster, time-saving]
+    description: Promises savings
+
+  # Urgency Hooks
+  - id: HOOK_URGENCY_LIMITED
+    display_name: Limited Time/Quantity
+    aliases: [limited, only, last chance, ending soon, running out]
+    description: Creates scarcity
+    
+  - id: HOOK_URGENCY_NOW
+    display_name: Act Now
+    aliases: [now, today, immediately, dont wait]
+    description: Urges immediate action
+
+  # Emotional Hooks
+  - id: HOOK_EMOTION_SHOCK
+    display_name: Shock Value
+    aliases: [shocking, unbelievable, crazy, insane, mind-blowing]
+    description: Uses shock or surprise
+    
+  - id: HOOK_EMOTION_HUMOR
+    display_name: Humor Opening
+    aliases: [funny, joke, humor, comedy, laugh]
+    description: Opens with humor
+    
+  - id: HOOK_EMOTION_FEAR
+    display_name: Fear-Based
+    aliases: [scary, dangerous, risk, threat]
+    description: Uses fear to grab attention
+    
+  - id: HOOK_EMOTION_ASPIRATION
+    display_name: Aspirational
+    aliases: [dream, goal, imagine, what if, picture this]
+    description: Appeals to aspirations
+
+  # Format-Specific Hooks
+  - id: HOOK_FORMAT_POV
+    display_name: POV Format
+    aliases: [pov, point of view, when you]
+    description: Uses POV storytelling format
+    
+  - id: HOOK_FORMAT_STORY
+    display_name: Story Opening
+    aliases: [story time, let me tell you, so this happened]
+    description: Opens with a story
+    
+  - id: HOOK_FORMAT_LIST
+    display_name: List/Number
+    aliases: [top 5, 3 ways, number, list, reasons]
+    description: Uses numbered list format
+    
+  - id: HOOK_FORMAT_COMPARISON
+    display_name: Comparison
+    aliases: [vs, versus, compared to, better than, unlike]
+    description: Compares options
+    
+  - id: HOOK_FORMAT_TUTORIAL
+    display_name: Tutorial/How-To
+    aliases: [how to, tutorial, guide, learn, step by step]
+    description: Educational/instructional opening
+
+  # Call-Out Hooks
+  - id: HOOK_CALLOUT_AUDIENCE
+    display_name: Audience Call-Out
+    aliases: [attention, hey, calling all, if you are]
+    description: Directly calls out target audience
+    
+  - id: HOOK_CALLOUT_STOP
+    display_name: Stop Scroll
+    aliases: [stop scrolling, wait, hold on, stop]
+    description: Commands viewer to stop
+

@@ -1,0 +1,227 @@
+# Object Taxonomy for Creative Analysis
+# Categories of physical objects that appear in advertising creatives
+
+version: "1.0"
+category: objects
+
+tags:
+  # Electronics & Devices
+  - id: SMARTPHONE
+    display_name: Smartphone
+    aliases: [phone, mobile phone, iphone, android phone, cell phone, mobile]
+    description: Mobile phone devices
+    
+  - id: LAPTOP
+    display_name: Laptop
+    aliases: [notebook, macbook, computer, portable computer]
+    description: Portable computers
+    
+  - id: TABLET
+    display_name: Tablet
+    aliases: [ipad, android tablet, tab]
+    description: Tablet devices
+    
+  - id: SMARTWATCH
+    display_name: Smartwatch
+    aliases: [apple watch, smart watch, fitness tracker, wearable]
+    description: Wearable smart devices
+    
+  - id: HEADPHONES
+    display_name: Headphones
+    aliases: [earbuds, airpods, earphones, wireless earbuds, headset]
+    description: Audio listening devices
+    
+  - id: CAMERA
+    display_name: Camera
+    aliases: [dslr, mirrorless, photography equipment]
+    description: Photography equipment
+    
+  - id: TV
+    display_name: Television
+    aliases: [television, smart tv, monitor, screen, display]
+    description: Large display screens
+
+  # Personal Care & Beauty
+  - id: COSMETICS
+    display_name: Cosmetics
+    aliases: [makeup, lipstick, mascara, foundation, beauty products]
+    description: Makeup and beauty products
+    
+  - id: SKINCARE
+    display_name: Skincare Product
+    aliases: [cream, serum, moisturizer, lotion, face wash, cleanser]
+    description: Skincare products
+    
+  - id: HAIRCARE
+    display_name: Haircare Product
+    aliases: [shampoo, conditioner, hair product, styling product]
+    description: Hair care products
+    
+  - id: PERFUME
+    display_name: Perfume
+    aliases: [fragrance, cologne, scent, eau de toilette]
+    description: Fragrances
+
+  # Food & Beverage
+  - id: FOOD_PREPARED
+    display_name: Prepared Food
+    aliases: [meal, dish, cooked food, restaurant food]
+    description: Ready-to-eat prepared food
+    
+  - id: FOOD_SNACK
+    display_name: Snack Food
+    aliases: [chips, candy, chocolate, snacks, treats]
+    description: Snack foods
+    
+  - id: BEVERAGE_SOFT
+    display_name: Soft Drink
+    aliases: [soda, cola, juice, soft drink, energy drink]
+    description: Non-alcoholic beverages
+    
+  - id: BEVERAGE_COFFEE
+    display_name: Coffee
+    aliases: [coffee, espresso, latte, cappuccino, coffee drink]
+    description: Coffee beverages
+    
+  - id: BEVERAGE_ALCOHOL
+    display_name: Alcoholic Beverage
+    aliases: [beer, wine, spirits, cocktail, alcohol]
+    description: Alcoholic drinks
+    
+  - id: SUPPLEMENT
+    display_name: Supplement
+    aliases: [vitamin, pill, capsule, health supplement, protein powder]
+    description: Health supplements
+
+  # Fashion & Accessories
+  - id: CLOTHING_TOP
+    display_name: Top/Shirt
+    aliases: [shirt, t-shirt, blouse, sweater, hoodie, top]
+    description: Upper body clothing
+    
+  - id: CLOTHING_BOTTOM
+    display_name: Pants/Bottom
+    aliases: [pants, jeans, shorts, skirt, trousers]
+    description: Lower body clothing
+    
+  - id: CLOTHING_DRESS
+    display_name: Dress
+    aliases: [dress, gown, outfit]
+    description: Full-body dresses
+    
+  - id: SHOES
+    display_name: Shoes
+    aliases: [sneakers, boots, heels, footwear, sandals]
+    description: Footwear
+    
+  - id: BAG
+    display_name: Bag
+    aliases: [handbag, purse, backpack, tote, luggage]
+    description: Bags and luggage
+    
+  - id: JEWELRY
+    display_name: Jewelry
+    aliases: [necklace, ring, bracelet, earrings, watch]
+    description: Jewelry items
+    
+  - id: SUNGLASSES
+    display_name: Sunglasses
+    aliases: [glasses, eyewear, shades]
+    description: Eyewear
+
+  # Home & Furniture
+  - id: FURNITURE
+    display_name: Furniture
+    aliases: [sofa, chair, table, bed, desk]
+    description: Home furniture
+    
+  - id: HOME_DECOR
+    display_name: Home Decor
+    aliases: [decoration, plant, vase, art, picture frame]
+    description: Decorative items
+    
+  - id: KITCHEN_APPLIANCE
+    display_name: Kitchen Appliance
+    aliases: [blender, coffee maker, toaster, microwave]
+    description: Kitchen appliances
+    
+  - id: CLEANING_PRODUCT
+    display_name: Cleaning Product
+    aliases: [detergent, cleaner, soap, sanitizer]
+    description: Cleaning supplies
+
+  # Vehicles
+  - id: CAR
+    display_name: Car
+    aliases: [automobile, vehicle, sedan, suv, truck]
+    description: Automobiles
+    
+  - id: MOTORCYCLE
+    display_name: Motorcycle
+    aliases: [bike, motorbike, scooter]
+    description: Two-wheeled motor vehicles
+    
+  - id: BICYCLE
+    display_name: Bicycle
+    aliases: [bike, cycle, e-bike]
+    description: Bicycles
+
+  # Sports & Fitness
+  - id: FITNESS_EQUIPMENT
+    display_name: Fitness Equipment
+    aliases: [dumbbells, weights, yoga mat, resistance bands]
+    description: Exercise equipment
+    
+  - id: SPORTS_EQUIPMENT
+    display_name: Sports Equipment
+    aliases: [ball, racket, golf club, sports gear]
+    description: Sports gear
+
+  # Pets
+  - id: PET_DOG
+    display_name: Dog
+    aliases: [dog, puppy, canine]
+    description: Dogs
+    
+  - id: PET_CAT
+    display_name: Cat
+    aliases: [cat, kitten, feline]
+    description: Cats
+    
+  - id: PET_OTHER
+    display_name: Other Pet
+    aliases: [pet, animal, bird, fish]
+    description: Other pets
+
+  # Text & Graphics
+  - id: TEXT_OVERLAY
+    display_name: Text Overlay
+    aliases: [text, caption, subtitle, title]
+    description: On-screen text elements
+    
+  - id: LOGO
+    display_name: Logo
+    aliases: [brand logo, company logo, watermark]
+    description: Brand logos
+    
+  - id: GRAPHIC_ELEMENT
+    display_name: Graphic Element
+    aliases: [icon, illustration, animation, graphic]
+    description: Visual graphic elements
+
+  # Miscellaneous
+  - id: BOOK
+    display_name: Book
+    aliases: [book, magazine, document, paper]
+    description: Reading materials
+    
+  - id: MONEY
+    display_name: Money
+    aliases: [cash, credit card, wallet, currency]
+    description: Money and payment methods
+    
+  - id: PACKAGE
+    display_name: Package
+    aliases: [box, packaging, delivery, parcel]
+    description: Product packaging
+

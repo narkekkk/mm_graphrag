@@ -1,0 +1,122 @@
+"""Application configuration using Pydantic Settings."""
+
+from functools import lru_cache
+from typing import List
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+    )
+
+    # Application
+    app_name: str = "creative-analyzer"
+    debug: bool = False
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+    environment: str = "development"  # development, staging, production
+
+    # CORS Configuration
+    cors_origins: str = "http://localhost:3000,http://localhost:8080"  # Comma-separated
+    cors_allow_credentials: bool = True
+    cors_allow_methods: str = "GET,POST,PUT,DELETE,OPTIONS"
+    cors_allow_headers: str = "*"
+
+    @property
+    def cors_origins_list(self) -> List[str]:
+        """Get CORS origins as a list."""
+        if self.cors_origins == "*":
+            return ["*"]
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    # Rate Limiting
+    rate_limit_enabled: bool = True
+    rate_limit_requests: int = 100  # requests per window
+    rate_limit_window: int = 60  # window in seconds
+    rate_limit_burst: int = 20  # burst allowance
+
+    # Metrics
+    metrics_enabled: bool = True
+    metrics_port: int = 9090
+    
+    # PostgreSQL
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_user: str = "creative_user"
+    postgres_password: str = "creative_password"
+    postgres_db: str = "creative_analyzer"
+    
+    @property
+    def postgres_url(self) -> str:
+        """Synchronous PostgreSQL connection URL."""
+        return (
+            f"postgresql://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+    
+    @property
+    def postgres_async_url(self) -> str:
+        """Async PostgreSQL connection URL."""
+        return (
+            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+    
+    # Qdrant
+    qdrant_host: str = "localhost"
+    qdrant_port: int = 6333
+    qdrant_collection_name: str = "creative_assets"
+    
+    # Redis
+    redis_host: str = "localhost"
+    redis_port: int = 6379
+    
+    @property
+    def redis_url(self) -> str:
+        """Redis connection URL."""
+        return f"redis://{self.redis_host}:{self.redis_port}/0"
+    
+    @property
+    def celery_broker_url(self) -> str:
+        """Celery broker URL."""
+        return f"redis://{self.redis_host}:{self.redis_port}/1"
+    
+    @property
+    def celery_result_backend(self) -> str:
+        """Celery result backend URL."""
+        return f"redis://{self.redis_host}:{self.redis_port}/2"
+    
+    # S3 / MinIO
+    s3_endpoint_url: str = "http://localhost:9000"
+    s3_access_key: str = "minioadmin"
+    s3_secret_key: str = "minioadmin123"
+    s3_bucket_name: str = "creatives"
+    s3_region: str = "us-east-1"
+    
+    # Google AI (Gemini)
+    google_api_key: str = ""
+    
+    # Models
+    vision_model: str = "gemini-2.5-pro-preview-06-05"  # Gemini 3 Pro
+    normalizer_model: str = "gemini-2.5-flash-preview-05-20"  # Gemini 2.5 Flash
+    embedding_model: str = "gemini-embedding-001"
+    
+    # Embedding
+    embedding_dimension: int = 768
+    
+    # Neo4j
+    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = "creative_password"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Get cached settings instance."""
+    return Settings()
+

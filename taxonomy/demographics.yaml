@@ -1,0 +1,271 @@
+# Demographics Taxonomy for Creative Analysis
+# Demographic attributes for speaker/actor classification
+
+version: "1.0"
+category: demographics
+
+tags:
+  # Skin Tones (Fitzpatrick Scale inspired)
+  - id: SKIN_LIGHT
+    display_name: Light Skin
+    aliases: [light, fair, pale, very light]
+    description: Light/fair skin tone
+    parent_category: skin_tone
+
+  - id: SKIN_LIGHT_MEDIUM
+    display_name: Light-Medium Skin
+    aliases: [light medium, light tan]
+    description: Light to medium skin tone
+    parent_category: skin_tone
+
+  - id: SKIN_MEDIUM
+    display_name: Medium Skin
+    aliases: [medium, olive, tan]
+    description: Medium/olive skin tone
+    parent_category: skin_tone
+
+  - id: SKIN_MEDIUM_DARK
+    display_name: Medium-Dark Skin
+    aliases: [medium dark, brown, caramel]
+    description: Medium to dark skin tone
+    parent_category: skin_tone
+
+  - id: SKIN_DARK
+    display_name: Dark Skin
+    aliases: [dark, deep, dark brown, ebony]
+    description: Dark skin tone
+    parent_category: skin_tone
+
+  # Perceived Ethnicities (for representation analysis)
+  - id: ETH_CAUCASIAN
+    display_name: Caucasian/White
+    aliases: [white, caucasian, european]
+    description: Perceived Caucasian/White ethnicity
+    parent_category: ethnicity
+
+  - id: ETH_BLACK
+    display_name: Black/African
+    aliases: [black, african, african american]
+    description: Perceived Black/African ethnicity
+    parent_category: ethnicity
+
+  - id: ETH_ASIAN
+    display_name: Asian
+    aliases: [asian, east asian, southeast asian]
+    description: Perceived Asian ethnicity
+    parent_category: ethnicity
+
+  - id: ETH_SOUTH_ASIAN
+    display_name: South Asian
+    aliases: [south asian, indian, pakistani, bangladeshi]
+    description: Perceived South Asian ethnicity
+    parent_category: ethnicity
+
+  - id: ETH_HISPANIC
+    display_name: Hispanic/Latino
+    aliases: [hispanic, latino, latina, latinx]
+    description: Perceived Hispanic/Latino ethnicity
+    parent_category: ethnicity
+
+  - id: ETH_MIDDLE_EASTERN
+    display_name: Middle Eastern
+    aliases: [middle eastern, arab, persian]
+    description: Perceived Middle Eastern ethnicity
+    parent_category: ethnicity
+
+  - id: ETH_MIXED
+    display_name: Mixed/Multiracial
+    aliases: [mixed, multiracial, biracial]
+    description: Mixed or ambiguous ethnic background
+    parent_category: ethnicity
+
+  # Body Types
+  - id: BODY_SLIM
+    display_name: Slim
+    aliases: [thin, slender, lean, petite]
+    description: Slim/thin body type
+    parent_category: body_type
+
+  - id: BODY_ATHLETIC
+    display_name: Athletic
+    aliases: [fit, toned, muscular, sporty]
+    description: Athletic/fit body type
+    parent_category: body_type
+
+  - id: BODY_AVERAGE
+    display_name: Average
+    aliases: [regular, normal, typical]
+    description: Average body type
+    parent_category: body_type
+
+  - id: BODY_CURVY
+    display_name: Curvy
+    aliases: [hourglass, full-figured, shapely]
+    description: Curvy body type
+    parent_category: body_type
+
+  - id: BODY_PLUS_SIZE
+    display_name: Plus Size
+    aliases: [plus, larger, full body]
+    description: Plus-size body type
+    parent_category: body_type
+
+  # Hair Colors
+  - id: HAIR_BLACK
+    display_name: Black Hair
+    aliases: [black, dark black, jet black]
+    description: Black hair color
+    parent_category: hair_color
+
+  - id: HAIR_BROWN
+    display_name: Brown Hair
+    aliases: [brown, brunette, chestnut]
+    description: Brown hair color
+    parent_category: hair_color
+
+  - id: HAIR_BLONDE
+    display_name: Blonde Hair
+    aliases: [blonde, blond, golden, light]
+    description: Blonde hair color
+    parent_category: hair_color
+
+  - id: HAIR_RED
+    display_name: Red Hair
+    aliases: [red, ginger, auburn, copper]
+    description: Red/ginger hair color
+    parent_category: hair_color
+
+  - id: HAIR_GRAY
+    display_name: Gray Hair
+    aliases: [gray, grey, silver, white]
+    description: Gray/white hair color
+    parent_category: hair_color
+
+  - id: HAIR_DYED
+    display_name: Dyed/Colored Hair
+    aliases: [dyed, colored, unnatural, fashion color]
+    description: Non-natural/dyed hair color
+    parent_category: hair_color
+
+  # Hair Styles
+  - id: STYLE_SHORT
+    display_name: Short Hair
+    aliases: [short, cropped, pixie, buzz]
+    description: Short hairstyle
+    parent_category: hair_style
+
+  - id: STYLE_MEDIUM
+    display_name: Medium Hair
+    aliases: [medium length, shoulder length]
+    description: Medium length hairstyle
+    parent_category: hair_style
+
+  - id: STYLE_LONG
+    display_name: Long Hair
+    aliases: [long, flowing, very long]
+    description: Long hairstyle
+    parent_category: hair_style
+
+  - id: STYLE_CURLY
+    display_name: Curly Hair
+    aliases: [curly, curls, wavy, coiled]
+    description: Curly/wavy hairstyle
+    parent_category: hair_style
+
+  - id: STYLE_STRAIGHT
+    display_name: Straight Hair
+    aliases: [straight, sleek, smooth]
+    description: Straight hairstyle
+    parent_category: hair_style
+
+  - id: STYLE_BRAIDED
+    display_name: Braided Hair
+    aliases: [braids, braided, cornrows, locs, twists]
+    description: Braided hairstyle
+    parent_category: hair_style
+
+  - id: STYLE_UPDO
+    display_name: Updo
+    aliases: [updo, bun, ponytail, tied up]
+    description: Hair styled up
+    parent_category: hair_style
+
+  - id: STYLE_BALD
+    display_name: Bald
+    aliases: [bald, shaved, no hair]
+    description: Bald/shaved head
+    parent_category: hair_style
+
+  # Clothing Styles
+  - id: CLOTH_CASUAL
+    display_name: Casual
+    aliases: [casual, everyday, relaxed, laid back]
+    description: Casual everyday clothing
+    parent_category: clothing_style
+
+  - id: CLOTH_BUSINESS
+    display_name: Business
+    aliases: [business, professional, corporate, office]
+    description: Business/professional attire
+    parent_category: clothing_style
+
+  - id: CLOTH_FORMAL
+    display_name: Formal
+    aliases: [formal, elegant, dressy, evening wear]
+    description: Formal/elegant attire
+    parent_category: clothing_style
+
+  - id: CLOTH_ATHLETIC
+    display_name: Athletic
+    aliases: [athletic, sportswear, activewear, gym]
+    description: Athletic/sports clothing
+    parent_category: clothing_style
+
+  - id: CLOTH_TRENDY
+    display_name: Trendy/Fashion
+    aliases: [trendy, fashionable, stylish, designer]
+    description: Fashion-forward/trendy clothing
+    parent_category: clothing_style
+
+  - id: CLOTH_UNIFORM
+    display_name: Uniform
+    aliases: [uniform, workwear, branded clothing]
+    description: Uniform or branded workwear
+    parent_category: clothing_style
+
+  # Age Ranges
+  - id: AGE_CHILD
+    display_name: Child
+    aliases: [child, kid, young, minor]
+    description: Child (under 18)
+    parent_category: age_range
+
+  - id: AGE_YOUNG_ADULT
+    display_name: Young Adult (18-25)
+    aliases: [young adult, college age, early 20s]
+    description: Young adult age range
+    parent_category: age_range
+
+  - id: AGE_ADULT_25_35
+    display_name: Adult (25-35)
+    aliases: [late 20s, early 30s, young professional]
+    description: 25-35 age range
+    parent_category: age_range
+
+  - id: AGE_ADULT_35_45
+    display_name: Adult (35-45)
+    aliases: [mid 30s, early 40s, established]
+    description: 35-45 age range
+    parent_category: age_range
+
+  - id: AGE_ADULT_45_55
+    display_name: Adult (45-55)
+    aliases: [late 40s, early 50s, middle aged]
+    description: 45-55 age range
+    parent_category: age_range
+
+  - id: AGE_SENIOR
+    display_name: Senior (55+)
+    aliases: [senior, elderly, older, 55+, retired]
+    description: Senior age range (55+)
+    parent_category: age_range
