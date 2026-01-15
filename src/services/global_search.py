@@ -452,8 +452,8 @@ class GlobalSearch:
         try:
             info = self._qdrant._client.get_collection(COMMUNITY_COLLECTION_NAME)
             return {
-                "vectors_count": info.vectors_count,
                 "points_count": info.points_count,
+                "segments_count": info.segments_count,
                 "status": str(info.status),
             }
         except Exception as e:

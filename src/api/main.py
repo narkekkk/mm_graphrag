@@ -64,9 +64,11 @@ async def check_qdrant_health() -> bool:
     try:
         qdrant = get_qdrant_client()
         info = await qdrant.get_collection_info()
+        # Handle both dict and CollectionInfo object
+        points_count = info.points_count if hasattr(info, 'points_count') else info.get("points_count", 0)
         _service_health["qdrant"] = {
             "status": "healthy",
-            "vectors_count": info.get("vectors_count", 0),
+            "points_count": points_count,
             "last_check": datetime.utcnow().isoformat(),
         }
         return True

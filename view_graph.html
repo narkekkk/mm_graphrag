@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>🎬 Creative Knowledge Graph</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            margin-top: 0;
+        }
+        .info {
+            background: #e3f2fd;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .cypher {
+            background: #263238;
+            color: #aed581;
+            padding: 15px;
+            border-radius: 5px;
+            font-family: 'Courier New', monospace;
+            overflow-x: auto;
+            margin: 20px 0;
+        }
+        .instruction {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+            padding: 15px;
+            margin: 20px 0;
+        }
+        code {
+            background: #f5f5f5;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-family: 'Courier New', monospace;
+        }
+        .step {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 5px;
+        }
+        .step h3 {
+            margin-top: 0;
+            color: #007bff;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎬 Візуалізація Knowledge Graph</h1>
+        
+        <div class="info">
+            <strong>📊 Ваш граф містить:</strong><br>
+            • 3 оброблені креативи<br>
+            • ~45 нод (SceneNode, TextNode, Creative)<br>
+            • ~50+ зв'язків між ними
+        </div>
+
+        <div class="step">
+            <h3>📍 Спосіб 1: Neo4j Browser (Найкраще!)</h3>
+            <p><strong>1.</strong> Відкрийте у браузері:</p>
+            <div class="cypher">
+                http://localhost:7474
+            </div>
+            
+            <p><strong>2.</strong> Введіть логін/пароль:</p>
+            <code>neo4j / creative_password</code>
+            
+            <p><strong>3.</strong> Вставте цей Cypher запит:</p>
+            <div class="cypher">
+MATCH (c:Creative {id: "1016315194050518"})-[r]->(n)<br>
+WHERE n:SceneNode OR n:TextNode<br>
+OPTIONAL MATCH (n)-[r2]-(n2)<br>
+WHERE n2:SceneNode OR n2:TextNode<br>
+RETURN c, r, n, r2, n2<br>
+LIMIT 100
+            </div>
+            
+            <p><strong>4.</strong> Натисніть виконати ▶️</p>
+            <p>Побачите інтерактивний граф! Можна кликати на ноди, перетягувати, збільшувати.</p>
+        </div>
+
+        <div class="step">
+            <h3>🔍 Корисні Cypher запити:</h3>
+            
+            <p><strong>Показати всі креативи:</strong></p>
+            <div class="cypher">
+MATCH (c:Creative)<br>
+OPTIONAL MATCH (c)-[r]->(n)<br>
+RETURN c, r, n<br>
+LIMIT 100
+            </div>
+            
+            <p><strong>Показати тільки текстові ноди:</strong></p>
+            <div class="cypher">
+MATCH (c:Creative)-[:HAS_TEXT_ELEMENT]->(t:TextNode)<br>
+RETURN c, t
+            </div>
+            
+            <p><strong>Показати тільки візуальні сцени:</strong></p>
+            <div class="cypher">
+MATCH (c:Creative)-[:HAS_SCENE_ELEMENT]->(s:SceneNode)<br>
+RETURN c, s
+            </div>
+            
+            <p><strong>Показати зв'язки між сценами:</strong></p>
+            <div class="cypher">
+MATCH (s1:SceneNode)-[r]->(s2:SceneNode)<br>
+RETURN s1, r, s2
+            </div>
+        </div>
+
+        <div class="step">
+            <h3>📊 Спосіб 2: Статистика через командний рядок</h3>
+            <p>Запустіть скрипт для детального перегляду:</p>
+            <div class="cypher">
+python3 show_creative_data.py
+            </div>
+        </div>
+
+        <div class="instruction">
+            <strong>💡 Порада:</strong> У Neo4j Browser можна:<br>
+            • Змінювати кольори нод<br>
+            • Збільшувати/зменшувати<br>
+            • Експортувати граф як PNG/SVG<br>
+            • Фільтрувати по типах нод
+        </div>
+
+        <div class="step">
+            <h3>🎨 Легенда кольорів (Neo4j Browser):</h3>
+            <p>
+                🔴 <strong>Creative</strong> - головна нода креативу<br>
+                🔵 <strong>SceneNode</strong> - візуальні елементи<br>
+                🟢 <strong>TextNode</strong> - текстові елементи
+            </p>
+        </div>
+
+        <div class="step">
+            <h3>📝 Що можна побачити в графі:</h3>
+            <ul>
+                <li><strong>Креатив</strong> (центр) → пов'язаний з усіма елементами</li>
+                <li><strong>Візуальні сцени</strong> → text, graphic, person, background</li>
+                <li><strong>Текстові елементи</strong> → brand_mention, cta, benefit, hook</li>
+                <li><strong>Зв'язки</strong> → HAS_SCENE_ELEMENT, HAS_TEXT_ELEMENT, SCENE_ABOVE, TEXT_LEADS_TO</li>
+            </ul>
+        </div>
+    </div>
+</body>
+</html>

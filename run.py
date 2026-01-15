@@ -15,4 +15,3 @@ if __name__ == "__main__":
         reload=settings.debug,
         log_level="info" if settings.debug else "warning",
     )
-

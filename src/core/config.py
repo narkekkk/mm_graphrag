@@ -102,9 +102,9 @@ class Settings(BaseSettings):
     google_api_key: str = ""
     
     # Models
-    vision_model: str = "gemini-2.5-pro-preview-06-05"  # Gemini 3 Pro
-    normalizer_model: str = "gemini-2.5-flash-preview-05-20"  # Gemini 2.5 Flash
-    embedding_model: str = "gemini-embedding-001"
+    vision_model: str = "models/gemini-2.5-pro"  # Gemini 2.5 Pro (stable, best quality)
+    normalizer_model: str = "models/gemini-2.5-flash"  # Gemini 2.5 Flash (fast)
+    embedding_model: str = "text-embedding-004"  # Text embedding model (no models/ prefix)
     
     # Embedding
     embedding_dimension: int = 768

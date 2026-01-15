@@ -267,8 +267,8 @@ class QdrantClient:
         """Get information about the collection."""
         info = self._client.get_collection(self._collection_name)
         return {
-            "vectors_count": info.vectors_count,
             "points_count": info.points_count,
+            "segments_count": info.segments_count,
             "status": info.status,
         }
 

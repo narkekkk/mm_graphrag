@@ -1,0 +1,57 @@
+{
+  "timestamp": "2026-01-14 11:51:09",
+  "input_dir": "creatives",
+  "competitor_name": "Facebook Ads",
+  "total_found": 255,
+  "processed": 3,
+  "failed": 0,
+  "skipped": 0,
+  "elapsed_seconds": 294.1038930416107,
+  "results": [
+    {
+      "creative_id": "1016315194050518",
+      "name": "1016315194050518",
+      "type": "video",
+      "file_path": "creatives/1016315194050518.mp4",
+      "scene_nodes": 9,
+      "text_nodes": 7,
+      "success": true,
+      "extracted": {
+        "hooks": 1,
+        "speakers": 1,
+        "objects": 3,
+        "ctas": 1
+      }
+    },
+    {
+      "creative_id": "1028870152749436",
+      "name": "1028870152749436",
+      "type": "video",
+      "file_path": "creatives/1028870152749436.mp4",
+      "scene_nodes": 10,
+      "text_nodes": 8,
+      "success": true,
+      "extracted": {
+        "hooks": 1,
+        "speakers": 3,
+        "objects": 4,
+        "ctas": 1
+      }
+    },
+    {
+      "creative_id": "1041754194758706",
+      "name": "1041754194758706",
+      "type": "video",
+      "file_path": "creatives/1041754194758706.mp4",
+      "scene_nodes": 10,
+      "text_nodes": 11,
+      "success": true,
+      "extracted": {
+        "hooks": 1,
+        "speakers": 1,
+        "objects": 4,
+        "ctas": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+🚀 ШВИДКИЙ ЗАПУСК MMGraphRAG
+
+1. Запусти (перший раз займе 3-5 хвилин):
+   ./start.sh
+
+2. Дочекайся повідомлення:
+   "Application startup complete"
+   
+   Під час першого запуску:
+   - Створюється віртуальне середовище
+   - Встановлюються залежності (~2-3 хв)
+   - Запускаються Docker сервіси
+   - Ініціалізуються бази даних
+
+3. Відкрий в браузері:
+   http://localhost:8000/docs
+
+4. Завантаж відео:
+   POST /api/v1/creatives/upload
+   → Try it out
+   → Вибери файл з папки creatives/
+   → Execute
+
+5. Задай питання:
+   POST /api/v1/graph/query
+   → Try it out
+   → Введи: "Які хуки використовуються?"
+   → Execute
+
+ГОТОВО! 🎉
+
+---
+
+Якщо щось не працює:
+- Перевір що Docker запущений
+- Перевір що API ключ в .env файлі
+- Запусти знову: ./start.sh
+
+API документація: http://localhost:8000/docs
+Neo4j browser: http://localhost:7474 (neo4j/creative_password)
