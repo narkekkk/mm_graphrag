@@ -9,7 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 import google.generativeai as genai
 
-load_dotenv()
+load_dotenv(override=True)
 
 print("🎬 Аналіз відео через Gemini Vision")
 print("=" * 60)

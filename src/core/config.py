@@ -101,13 +101,23 @@ class Settings(BaseSettings):
     # Google AI (Gemini)
     google_api_key: str = ""
     
+    # OpenAI (for embeddings)
+    openai_api_key: str = ""
+    
     # Models
-    vision_model: str = "models/gemini-2.5-pro"  # Gemini 2.5 Pro (stable, best quality)
-    normalizer_model: str = "models/gemini-2.5-flash"  # Gemini 2.5 Flash (fast)
-    embedding_model: str = "text-embedding-004"  # Text embedding model (no models/ prefix)
+    vision_model: str = "gemini-3-flash-preview"  # Gemini 3 Flash Preview (latest, fast)
+    normalizer_model: str = "gemini-3-flash-preview"  # Gemini 3 Flash Preview (latest, fast)
+    embedding_model: str = "text-embedding-3-large"  # OpenAI embedding model (3072 dims)
     
     # Embedding
-    embedding_dimension: int = 768
+    embedding_dimension: int = 3072  # text-embedding-3-large supports up to 3072
+    
+    # Video analysis mode
+    use_full_video_mode: bool = True  # If True, upload full video to Gemini (slower but more accurate)
+                                       # If False, extract keyframes and analyze as images (faster)
+    
+    # Frame extraction (only used when use_full_video_mode=False)
+    frame_extraction_interval: float = 2.0  # Extract a frame every 2 seconds (reduces API load)
     
     # Neo4j
     neo4j_uri: str = "bolt://localhost:7687"

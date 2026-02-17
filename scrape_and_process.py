@@ -42,7 +42,7 @@ from src.db.qdrant import get_qdrant_client
 settings = get_settings()
 
 # Paths
-SCRAPERS_DIR = Path(__file__).parent.parent / "scrapers"
+SCRAPERS_DIR = Path(__file__).parent / "scrapers"  # Now integrated within the project
 OUTPUT_DIR = Path(__file__).parent / "scraped_creatives"
 PROCESSED_DIR = OUTPUT_DIR / "processed"
 

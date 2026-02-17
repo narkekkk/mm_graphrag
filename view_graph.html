@@ -67,9 +67,9 @@
         
         <div class="info">
             <strong>📊 Ваш граф містить:</strong><br>
-            • 3 оброблені креативи<br>
-            • ~45 нод (SceneNode, TextNode, Creative)<br>
-            • ~50+ зв'язків між ними
+            • Креативи (Creative ноди)<br>
+            • Візуальні елементи (SceneNode)<br>
+            • SIMILAR_TO зв'язки між схожими нодами різних креативів
         </div>
 
         <div class="step">
@@ -84,12 +84,11 @@
             
             <p><strong>3.</strong> Вставте цей Cypher запит:</p>
             <div class="cypher">
-MATCH (c:Creative {id: "1016315194050518"})-[r]->(n)<br>
-WHERE n:SceneNode OR n:TextNode<br>
-OPTIONAL MATCH (n)-[r2]-(n2)<br>
-WHERE n2:SceneNode OR n2:TextNode<br>
-RETURN c, r, n, r2, n2<br>
-LIMIT 100
+// Показати всі креативи з SceneNode та SIMILAR_TO зв'язками<br>
+MATCH (c:Creative)-[:HAS_SCENE_ELEMENT]->(s:SceneNode)<br>
+OPTIONAL MATCH (s)-[r:SIMILAR_TO]->(s2:SceneNode)<br>
+RETURN c, s, r, s2<br>
+LIMIT 150
             </div>
             
             <p><strong>4.</strong> Натисніть виконати ▶️</p>
@@ -99,30 +98,40 @@ LIMIT 100
         <div class="step">
             <h3>🔍 Корисні Cypher запити:</h3>
             
-            <p><strong>Показати всі креативи:</strong></p>
+            <p><strong>Показати всі креативи з їх візуальними елементами:</strong></p>
             <div class="cypher">
-MATCH (c:Creative)<br>
-OPTIONAL MATCH (c)-[r]->(n)<br>
-RETURN c, r, n<br>
+MATCH (c:Creative)-[:HAS_SCENE_ELEMENT]->(s:SceneNode)<br>
+RETURN c, s<br>
 LIMIT 100
             </div>
             
-            <p><strong>Показати тільки текстові ноди:</strong></p>
+            <p><strong>Показати SIMILAR_TO зв'язки між креативами:</strong></p>
             <div class="cypher">
-MATCH (c:Creative)-[:HAS_TEXT_ELEMENT]->(t:TextNode)<br>
-RETURN c, t
+MATCH (c1:Creative)-[:HAS_SCENE_ELEMENT]->(s1:SceneNode)<br>
+MATCH (s1)-[r:SIMILAR_TO]->(s2:SceneNode)<br>
+MATCH (s2)&lt;-[:HAS_SCENE_ELEMENT]-(c2:Creative)<br>
+WHERE c1 &lt;&gt; c2<br>
+RETURN c1, s1, r, s2, c2<br>
+LIMIT 50
             </div>
             
-            <p><strong>Показати тільки візуальні сцени:</strong></p>
+            <p><strong>Знайти схожі креативи (по кількості спільних елементів):</strong></p>
+            <div class="cypher">
+MATCH (c1:Creative)-[:HAS_SCENE_ELEMENT]->(s1:SceneNode)<br>
+MATCH (s1)-[r:SIMILAR_TO]->(s2:SceneNode)<br>
+MATCH (s2)&lt;-[:HAS_SCENE_ELEMENT]-(c2:Creative)<br>
+WHERE c1 &lt;&gt; c2<br>
+WITH c1, c2, count(r) as shared, avg(r.similarity_score) as avg_sim<br>
+RETURN c1.id, c2.id, shared, avg_sim<br>
+ORDER BY shared DESC, avg_sim DESC<br>
+LIMIT 20
+            </div>
+            
+            <p><strong>Показати SceneNode конкретного типу:</strong></p>
             <div class="cypher">
 MATCH (c:Creative)-[:HAS_SCENE_ELEMENT]->(s:SceneNode)<br>
+WHERE s.type = 'person' OR s.type = 'object'<br>
 RETURN c, s
-            </div>
-            
-            <p><strong>Показати зв'язки між сценами:</strong></p>
-            <div class="cypher">
-MATCH (s1:SceneNode)-[r]->(s2:SceneNode)<br>
-RETURN s1, r, s2
             </div>
         </div>
 
@@ -145,19 +154,19 @@ python3 show_creative_data.py
         <div class="step">
             <h3>🎨 Легенда кольорів (Neo4j Browser):</h3>
             <p>
-                🔴 <strong>Creative</strong> - головна нода креативу<br>
-                🔵 <strong>SceneNode</strong> - візуальні елементи<br>
-                🟢 <strong>TextNode</strong> - текстові елементи
+                🔴 <strong>Creative</strong> - головна нода креативу (кластер)<br>
+                🔵 <strong>SceneNode</strong> - візуальні елементи (person, object, background, etc.)<br>
+                🟣 <strong>SIMILAR_TO</strong> - зв'язок між схожими елементами різних креативів
             </p>
         </div>
 
         <div class="step">
             <h3>📝 Що можна побачити в графі:</h3>
             <ul>
-                <li><strong>Креатив</strong> (центр) → пов'язаний з усіма елементами</li>
-                <li><strong>Візуальні сцени</strong> → text, graphic, person, background</li>
-                <li><strong>Текстові елементи</strong> → brand_mention, cta, benefit, hook</li>
-                <li><strong>Зв'язки</strong> → HAS_SCENE_ELEMENT, HAS_TEXT_ELEMENT, SCENE_ABOVE, TEXT_LEADS_TO</li>
+                <li><strong>Креатив</strong> (центр кластера) → пов'язаний з усіма своїми SceneNode</li>
+                <li><strong>SceneNode</strong> → person, object, background, text_overlay, graphic</li>
+                <li><strong>SIMILAR_TO</strong> → крос-креативні зв'язки між схожими візуальними елементами</li>
+                <li><strong>Зв'язки</strong> → HAS_SCENE_ELEMENT, SIMILAR_TO (з similarity_score)</li>
             </ul>
         </div>
     </div>

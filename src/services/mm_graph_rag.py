@@ -3,13 +3,14 @@ MMGraphRAG - Multimodal Graph RAG implementation.
 
 Based on the MMGraphRAG paper (arxiv 2507.20804), this implements:
 1. Scene Graph extraction from visual content
-2. Text Knowledge Graph extraction  
-3. Multimodal Knowledge Graph construction with cross-modal links
-4. Path-based reasoning for answer generation
-5. Hierarchical community detection and summarization
-6. Hybrid search (global + local)
-7. Grounded answer generation with citations
-8. Query tracing and observability
+2. Visual knowledge graph construction with scene nodes
+3. Path-based reasoning for answer generation
+4. Hierarchical community detection and summarization
+5. Hybrid search (global + local)
+6. Grounded answer generation with citations
+7. Query tracing and observability
+
+Note: Text nodes are intentionally excluded - this pipeline focuses on visual analysis only.
 """
 
 import asyncio
@@ -37,7 +38,9 @@ from src.services.base_rag import (
     QueryResult,
     QueryMetrics,
 )
+from src.services.text_to_cypher import get_text_to_cypher_service, TextToCypherService
 from src.models.asset import ExtractedAssets
+from src.models.semantic_graph import SemanticGraph, UnifiedNode, GraphEdge
 
 # Import new services for full MMGraphRAG pipeline
 from src.services.question_analyzer import get_question_analyzer, QuestionAnalyzer
@@ -50,6 +53,9 @@ from src.services.context_aggregator import get_context_aggregator, ContextAggre
 from src.services.answer_generator import get_answer_generator, GroundedAnswerGenerator
 from src.services.query_tracer import get_query_tracer, QueryTracer, TraceStepType
 from src.services.cache import get_cache, RedisCache
+from src.services.asset_linker import get_asset_linker, AssetLinker
+from src.services.cross_modal_linker import get_cross_modal_linker, CrossModalLinker
+from src.models.semantic_graph import CMELResult, GlobalEntity
 
 settings = get_settings()
 logger = structlog.get_logger()
@@ -106,71 +112,7 @@ Return a JSON object:
 Focus on marketing-relevant visual elements. Be thorough but precise.
 Return ONLY valid JSON."""
 
-TEXT_KNOWLEDGE_EXTRACTION_PROMPT = """You are a marketing content analyst. Extract structured knowledge from the text and audio content in this creative.
-
-Analyze all text elements:
-- Spoken words / voiceover
-- On-screen text / captions
-- CTAs and buttons
-- Brand mentions
-- Key messages
-
-Return a JSON object:
-{
-  "text_nodes": [
-    {
-      "id": "unique_id",
-      "type": "hook|claim|benefit|cta|testimonial|question|statement|brand_mention",
-      "content": "actual text content",
-      "source": "spoken|on_screen|caption|button",
-      "sentiment": "positive|negative|neutral|urgent",
-      "persuasion_technique": "social_proof|scarcity|authority|emotion|logic|reciprocity|none",
-      "timestamp_range": [start, end]
-    }
-  ],
-  "text_edges": [
-    {
-      "source": "node_id",
-      "target": "node_id",
-      "relation": "supports|contradicts|follows|leads_to|references|amplifies",
-      "confidence": 0.9
-    }
-  ],
-  "narrative_structure": {
-    "opening_hook": "description",
-    "main_argument": "description", 
-    "call_to_action": "description",
-    "persuasion_flow": ["step1", "step2", "step3"]
-  }
-}
-
-Return ONLY valid JSON."""
-
-CROSS_MODAL_LINKING_PROMPT = """You are an expert in multimodal content analysis. Given visual scene elements and text content, identify meaningful connections between them.
-
-## Visual Scene Nodes:
-{scene_nodes}
-
-## Text Content Nodes:
-{text_nodes}
-
-Identify cross-modal links where visual and text elements reinforce or relate to each other:
-
-Return a JSON array:
-[
-  {
-    "visual_node_id": "scene node id",
-    "text_node_id": "text node id",
-    "link_type": "illustrates|demonstrates|reinforces|contradicts|contextualizes|brands",
-    "semantic_alignment": 0.85,  // how well visual matches text meaning
-    "description": "brief description of the connection",
-    "marketing_impact": "high|medium|low"  // impact on message effectiveness
-  }
-]
-
-Focus on marketing-relevant connections. Return ONLY valid JSON array."""
-
-MULTIMODAL_QUERY_PROMPT = """You are analyzing an advertising creative knowledge graph with both visual and text information.
+VISUAL_QUERY_PROMPT = """You are analyzing an advertising creative knowledge graph with visual scene information.
 
 ## Knowledge Graph Context:
 {graph_context}
@@ -178,17 +120,13 @@ MULTIMODAL_QUERY_PROMPT = """You are analyzing an advertising creative knowledge
 ## Visual Scene Summary:
 {scene_summary}
 
-## Cross-Modal Insights:
-{cross_modal_insights}
-
 ## User Question:
 {question}
 
 Provide a comprehensive answer that:
-1. Addresses the question directly using information from both modalities
-2. Highlights relevant visual-text connections
-3. Explains the marketing significance
-4. Cites specific nodes/relationships from the graph when relevant
+1. Addresses the question directly using visual information from the scene graph
+2. Explains the marketing significance of visual elements
+3. Cites specific nodes/relationships from the graph when relevant
 
 Your analysis:"""
 
@@ -316,6 +254,10 @@ class MMGraphRAGService(BaseRAGPipeline):
                 pass
         return self._cache
     
+    def _get_cross_modal_linker(self) -> CrossModalLinker:
+        """Get cross-modal linker for CMEL processing."""
+        return get_cross_modal_linker()
+    
     @property
     def pipeline_type(self) -> PipelineType:
         return PipelineType.MM_GRAPH_RAG
@@ -401,131 +343,6 @@ class MMGraphRAGService(BaseRAGPipeline):
         
         return scene_graph
     
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=4, max=60),
-    )
-    async def extract_text_knowledge(
-        self,
-        visual_data: bytes,
-        mime_type: str = "image/jpeg",
-    ) -> Dict[str, Any]:
-        """
-        Extract text knowledge graph from content.
-        
-        Uses fast keyframe extraction for videos instead of uploading full video.
-        
-        Args:
-            visual_data: Raw content bytes
-            mime_type: MIME type
-            
-        Returns:
-            Text knowledge graph with nodes and edges
-        """
-        logger.info("Extracting text knowledge from content")
-        
-        if mime_type.startswith("video/"):
-            # Use fast keyframe extraction
-            loop = asyncio.get_event_loop()
-            keyframes = await loop.run_in_executor(
-                _thread_pool,
-                self._extract_keyframes_sync,
-                visual_data,
-                4,  # Use 4 keyframes for text extraction
-            )
-            
-            if not keyframes:
-                logger.warning("No keyframes extracted for text knowledge")
-                return {"text_nodes": [], "text_edges": [], "narrative_structure": {}}
-            
-            # Build content with multiple frames
-            image_parts = []
-            for frame_data, timestamp in keyframes:
-                image_parts.append({
-                    "mime_type": "image/jpeg",
-                    "data": base64.b64encode(frame_data).decode("utf-8"),
-                })
-            
-            response = self._vision_model.generate_content(
-                [TEXT_KNOWLEDGE_EXTRACTION_PROMPT] + image_parts,
-                generation_config=genai.GenerationConfig(
-                    temperature=0.1,
-                    response_mime_type="application/json",
-                ),
-            )
-        else:
-            image_part = {
-                "mime_type": mime_type,
-                "data": base64.b64encode(visual_data).decode("utf-8"),
-            }
-            
-            response = self._vision_model.generate_content(
-                [TEXT_KNOWLEDGE_EXTRACTION_PROMPT, image_part],
-                generation_config=genai.GenerationConfig(
-                    temperature=0.1,
-                    response_mime_type="application/json",
-                ),
-            )
-        
-        text_kg = self._parse_json_response(response.text)
-        logger.info(
-            f"Extracted text knowledge: {len(text_kg.get('text_nodes', []))} nodes, "
-            f"{len(text_kg.get('text_edges', []))} edges"
-        )
-        
-        return text_kg
-    
-    async def identify_cross_modal_links(
-        self,
-        scene_nodes: List[Dict],
-        text_nodes: List[Dict],
-    ) -> List[Dict[str, Any]]:
-        """
-        Identify semantic links between visual and text elements.
-        
-        Args:
-            scene_nodes: Visual scene graph nodes
-            text_nodes: Text knowledge graph nodes
-            
-        Returns:
-            List of cross-modal links
-        """
-        if not scene_nodes or not text_nodes:
-            return []
-        
-        try:
-            prompt = CROSS_MODAL_LINKING_PROMPT.format(
-                scene_nodes=json.dumps(scene_nodes, indent=2, default=str),
-                text_nodes=json.dumps(text_nodes, indent=2, default=str),
-            )
-            
-            response = self._text_model.generate_content(
-                prompt,
-                generation_config=genai.GenerationConfig(
-                    temperature=0.2,
-                    response_mime_type="application/json",
-                ),
-            )
-            
-            links = self._parse_json_response(response.text)
-            
-            # Ensure it's a list
-            if isinstance(links, dict):
-                links = links.get("links", links.get("cross_modal_links", []))
-            
-            # Validate and filter links to ensure they have required fields
-            valid_links = []
-            for link in links if isinstance(links, list) else []:
-                if isinstance(link, dict) and "visual_node_id" in link and "text_node_id" in link:
-                    valid_links.append(link)
-            
-            logger.info(f"Identified {len(valid_links)} cross-modal links")
-            return valid_links
-            
-        except Exception as e:
-            logger.warning(f"Cross-modal linking failed: {e}")
-            return []
-    
     def _extract_keyframes_sync(self, video_data: bytes, max_frames: int = 4) -> List[Tuple[bytes, float]]:
         """
         Synchronously extract keyframes from video using scene change detection.
@@ -600,12 +417,10 @@ class MMGraphRAGService(BaseRAGPipeline):
         **kwargs,
     ) -> Dict[str, Any]:
         """
-        Build multimodal knowledge graph.
+        Build visual knowledge graph.
         
-        Unlike standard GraphRAG, this:
-        1. Creates visual scene graph nodes
-        2. Creates text knowledge nodes
-        3. Links them with cross-modal relationships
+        Creates visual scene graph nodes from the creative content.
+        Text nodes are intentionally not created - only visual analysis is performed.
         """
         logger.info(f"Building MMGraphRAG knowledge graph for creative {creative_id}")
         
@@ -613,9 +428,6 @@ class MMGraphRAGService(BaseRAGPipeline):
             "creative": 0,
             "scene_nodes": 0,
             "scene_edges": 0,
-            "text_nodes": 0,
-            "text_edges": 0,
-            "cross_modal_links": 0,
             "legacy_nodes": 0,  # From ExtractedAssets
         }
         
@@ -632,10 +444,9 @@ class MMGraphRAGService(BaseRAGPipeline):
         
         # Step 2: Extract and store scene graph (if visual data provided)
         scene_graph = None
-        text_kg = None
         
         if visual_data:
-            # Extract scene graph
+            # Extract scene graph (visual only)
             scene_graph = await self.extract_scene_graph(visual_data, mime_type)
             
             # Store scene nodes
@@ -651,42 +462,30 @@ class MMGraphRAGService(BaseRAGPipeline):
             # Store scene summary
             if scene_graph.get("scene_summary"):
                 self._store_scene_summary(creative_id, scene_graph["scene_summary"])
-            
-            # Extract text knowledge
-            text_kg = await self.extract_text_knowledge(visual_data, mime_type)
-            
-            # Store text nodes
-            for node in text_kg.get("text_nodes", []):
-                self._create_text_knowledge_node(creative_id, node)
-                stats["text_nodes"] += 1
-            
-            # Store text edges
-            for edge in text_kg.get("text_edges", []):
-                self._create_text_edge(creative_id, edge)
-                stats["text_edges"] += 1
-            
-            # Create cross-modal links
-            if scene_graph.get("scene_nodes") and text_kg.get("text_nodes"):
-                try:
-                    cross_links = await self.identify_cross_modal_links(
-                        scene_graph["scene_nodes"],
-                        text_kg["text_nodes"],
-                    )
-                    
-                    for link in cross_links:
-                        try:
-                            self._create_cross_modal_link(creative_id, link)
-                            stats["cross_modal_links"] += 1
-                        except Exception as link_err:
-                            logger.warning(f"Failed to create cross-modal link: {link_err}")
-                except Exception as e:
-                    logger.warning(f"Failed to identify cross-modal links: {e}")
         
         # Step 3: Also create legacy nodes from ExtractedAssets for compatibility
         legacy_stats = await self._create_legacy_nodes(creative_id, extracted_assets)
         stats["legacy_nodes"] = sum(legacy_stats.values())
         
+        # Step 4: Enhanced CMEL - Cross-Modal Entity Linking
+        cmel_result = None
+        if scene_graph and scene_graph.get("scene_nodes"):
+            cmel_result = await self._run_enhanced_cmel(
+                creative_id=creative_id,
+                scene_graph=scene_graph,
+                extracted_assets=extracted_assets,
+                scene_metadata=scene_graph.get("scene_summary"),
+            )
+            if cmel_result:
+                stats["cmel_aligned"] = len(cmel_result.aligned_pairs)
+                stats["cmel_enhanced"] = len(cmel_result.enhanced_entities)
+                stats["has_global_entity"] = cmel_result.global_entity is not None
+        
         logger.info(f"MMGraphRAG knowledge graph built: {stats}")
+        
+        # Step 5: Link similar assets across creatives (runs in background)
+        # This embeds scene nodes and creates SIMILAR_TO relationships
+        asyncio.create_task(self._trigger_asset_linking(creative_id))
         
         # Trigger incremental updates for community detection/summarization
         # This is done in background to not block the response
@@ -697,8 +496,23 @@ class MMGraphRAGService(BaseRAGPipeline):
             "creative_id": creative_id,
             **stats,
             "scene_summary": scene_graph.get("scene_summary") if scene_graph else None,
-            "narrative_structure": text_kg.get("narrative_structure") if text_kg else None,
+            "cmel_result": cmel_result.to_summary() if cmel_result else None,
         }
+    
+    async def _trigger_asset_linking(self, creative_id: str) -> None:
+        """Trigger cross-creative asset linking after building knowledge graph."""
+        try:
+            asset_linker = get_asset_linker()
+            result = await asset_linker.link_similar_assets(creative_id)
+            logger.info(
+                f"Asset linking completed for creative {creative_id}: "
+                f"{result.scene_nodes_embedded} nodes embedded, "
+                f"{result.similar_assets_found} similar found, "
+                f"{result.links_created} links created"
+            )
+        except Exception as e:
+            # Don't fail the main operation if asset linking fails
+            logger.warning(f"Asset linking failed for creative {creative_id}: {e}")
     
     async def _trigger_incremental_update(self, creative_id: str) -> None:
         """Trigger incremental community updates after building knowledge graph."""
@@ -714,6 +528,543 @@ class MMGraphRAGService(BaseRAGPipeline):
         except Exception as e:
             # Don't fail the main operation if incremental update fails
             logger.warning(f"Incremental update failed for creative {creative_id}: {e}")
+    
+    # =========================================================================
+    # ENHANCED CMEL (Cross-Modal Entity Linking)
+    # =========================================================================
+    
+    async def _run_enhanced_cmel(
+        self,
+        creative_id: str,
+        scene_graph: Dict[str, Any],
+        extracted_assets: ExtractedAssets,
+        scene_metadata: Optional[Dict[str, Any]] = None,
+    ) -> Optional[CMELResult]:
+        """
+        Run enhanced CMEL (Cross-Modal Entity Linking) pipeline.
+        
+        This implements the MMGraphRAG paper's approach:
+        1. Build weighted adjacency matrix with relation weights
+        2. Laplacian spectral clustering with DBSCAN
+        3. Two-stage linking: candidate generation + LLM alignment
+        4. Entity enhancement for unaligned visual entities
+        5. Global entity construction
+        
+        Args:
+            creative_id: The creative ID
+            scene_graph: Extracted scene graph with nodes and edges
+            extracted_assets: Legacy extracted assets (for text nodes)
+            scene_metadata: Scene summary metadata
+            
+        Returns:
+            CMELResult with aligned pairs, enhancements, and global entity
+        """
+        logger.info(f"Running enhanced CMEL for creative {creative_id}")
+        
+        try:
+            cross_modal_linker = self._get_cross_modal_linker()
+            
+            # Prepare scene nodes from scene graph
+            scene_nodes = scene_graph.get("scene_nodes", [])
+            if not scene_nodes:
+                logger.info("No scene nodes available for CMEL")
+                return None
+            
+            # Build text nodes from extracted assets (legacy format)
+            text_nodes = self._build_text_nodes_from_assets(extracted_assets)
+            
+            # Build existing relations from scene edges
+            existing_relations = self._build_relations_from_edges(
+                scene_graph.get("scene_edges", [])
+            )
+            
+            # Build context chunks from extracted assets descriptions
+            context_chunks = self._build_context_chunks(extracted_assets)
+            
+            # Run enhanced CMEL pipeline
+            cmel_result = await cross_modal_linker.link_creative_enhanced(
+                creative_id=creative_id,
+                scene_nodes=scene_nodes,
+                text_nodes=text_nodes,
+                existing_relations=existing_relations,
+                context_chunks=context_chunks,
+                scene_metadata=scene_metadata,
+            )
+            
+            # Store results in Neo4j
+            if cmel_result:
+                await self._store_cmel_result(creative_id, cmel_result)
+            
+            logger.info(
+                f"Enhanced CMEL completed for {creative_id}: "
+                f"{len(cmel_result.aligned_pairs)} aligned, "
+                f"{len(cmel_result.enhanced_entities)} enhanced"
+            )
+            
+            return cmel_result
+            
+        except Exception as e:
+            logger.warning(f"Enhanced CMEL failed for creative {creative_id}: {e}")
+            return None
+    
+    def _build_text_nodes_from_assets(
+        self,
+        extracted: ExtractedAssets,
+    ) -> List[Dict[str, Any]]:
+        """Convert ExtractedAssets to text node format for CMEL."""
+        text_nodes = []
+        
+        # Convert hooks to text nodes
+        for i, hook in enumerate(extracted.hooks):
+            text_nodes.append({
+                "id": f"hook_{i}",
+                "type": "hook",
+                "content": hook.description or hook.text_content or "",
+                "hook_type": hook.hook_type,
+            })
+        
+        # Convert CTAs to text nodes
+        for i, cta in enumerate(extracted.ctas):
+            text_nodes.append({
+                "id": f"cta_{i}",
+                "type": "cta",
+                "content": cta.text_content or cta.description or "",
+                "cta_type": cta.cta_type,
+            })
+        
+        # Convert scenarios to text nodes
+        for i, scenario in enumerate(extracted.scenarios):
+            text_nodes.append({
+                "id": f"scenario_{i}",
+                "type": "scenario",
+                "content": scenario.description or "",
+                "setting": scenario.setting,
+            })
+        
+        # Convert emotions to text nodes
+        for i, emotion in enumerate(extracted.emotions):
+            text_nodes.append({
+                "id": f"emotion_{i}",
+                "type": "emotion",
+                "content": f"{emotion.primary_emotion}: {emotion.description}",
+                "intensity": emotion.intensity,
+            })
+        
+        return text_nodes
+    
+    def _build_relations_from_edges(
+        self,
+        scene_edges: List[Dict[str, Any]],
+    ) -> List[GraphEdge]:
+        """Convert scene edges to GraphEdge objects for CMEL."""
+        relations = []
+        
+        for edge in scene_edges:
+            relation_type = edge.get("relation", "RELATED_TO").upper()
+            
+            # Map scene relations to our RelationType
+            relation_mapping = {
+                "NEAR": "NEXT_TO",
+                "ABOVE": "ABOVE",
+                "BELOW": "BELOW",
+                "LEFT_OF": "NEXT_TO",
+                "RIGHT_OF": "NEXT_TO",
+                "HOLDING": "HOLDS",
+                "USING": "USES",
+                "LOOKING_AT": "LOOKS_AT",
+                "INTERACTING_WITH": "USES",
+                "CONTAINS": "LOCATED_IN",
+                "PART_OF": "LOCATED_IN",
+            }
+            
+            mapped_relation = relation_mapping.get(relation_type, "NEXT_TO")
+            
+            relations.append(GraphEdge(
+                source=edge.get("source", ""),
+                target=edge.get("target", ""),
+                relation=mapped_relation,
+                weight=edge.get("confidence", 1.0),
+            ))
+        
+        return relations
+    
+    def _build_context_chunks(
+        self,
+        extracted: ExtractedAssets,
+    ) -> str:
+        """Build context text from extracted assets for entity enhancement."""
+        chunks = []
+        
+        # Add hook descriptions
+        for hook in extracted.hooks:
+            if hook.description:
+                chunks.append(f"Hook: {hook.description}")
+        
+        # Add scenario descriptions
+        for scenario in extracted.scenarios:
+            if scenario.description:
+                chunks.append(f"Scenario: {scenario.description}")
+        
+        # Add context descriptions
+        for context in extracted.contexts:
+            if context.description:
+                chunks.append(f"Context: {context.description}")
+        
+        # Add speaker descriptions
+        for speaker in extracted.speakers:
+            if speaker.description:
+                chunks.append(f"Speaker: {speaker.description}")
+        
+        # Add object descriptions
+        for obj in extracted.objects:
+            if obj.description:
+                chunks.append(f"Object: {obj.description}")
+        
+        return "\n".join(chunks)
+    
+    async def _store_cmel_result(
+        self,
+        creative_id: str,
+        result: CMELResult,
+    ) -> None:
+        """Store CMEL result in Neo4j."""
+        try:
+            cross_modal_linker = self._get_cross_modal_linker()
+            counts = await cross_modal_linker.store_cmel_result_in_neo4j(
+                creative_id, result
+            )
+            logger.info(f"Stored CMEL result for {creative_id}: {counts}")
+        except Exception as e:
+            logger.warning(f"Failed to store CMEL result: {e}")
+    
+    # =========================================================================
+    # UNIFIED SEMANTIC GRAPH (NEW APPROACH)
+    # =========================================================================
+    
+    async def build_semantic_graph(
+        self,
+        creative_id: str,
+        video_data: bytes,
+        mime_type: str = "video/mp4",
+        file_name: str = "",
+        media_type: str = "video",
+        source: str = "upload",
+        competitor_id: Optional[str] = None,
+        competitor_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Build UNIFIED semantic graph from video.
+        
+        This is the NEW approach that:
+        1. Makes ONE call to Gemini to extract semantic graph
+        2. Each node has BOTH:
+           - Rich attributes (clothing_color, brand, etc.)
+           - Graph relationships (HOLDS, LOCATED_IN, etc.)
+        3. Eliminates the legacy split between ExtractedAssets and SceneNodes
+        
+        Use this instead of build_knowledge_graph() for better results.
+        """
+        logger.info(f"Building unified semantic graph for creative {creative_id}")
+        
+        stats = {
+            "nodes": 0,
+            "edges": 0,
+            "scene_type": None,
+        }
+        
+        # Step 1: Create creative node
+        self._create_creative_node(
+            creative_id=creative_id,
+            file_name=file_name,
+            media_type=media_type,
+            source=source,
+            competitor_id=competitor_id,
+            competitor_name=competitor_name,
+        )
+        
+        # Step 2: Extract semantic graph AND frames using VisionAnalyzer
+        from src.services.vision_analyzer import get_vision_analyzer
+        vision = get_vision_analyzer()
+        
+        semantic_graph, node_frames = await vision.extract_semantic_graph_with_frames(
+            video_data, 
+            mime_type,
+            max_frame_dimension=512,  # Smaller frames for storage
+        )
+        
+        # Attach frames to nodes
+        attached_count = semantic_graph.attach_frames(node_frames)
+        logger.info(f"Attached frames to {attached_count}/{len(semantic_graph.nodes)} nodes")
+        
+        # Step 3: CMEL - Check for existing similar nodes and deduplicate
+        dedup_result = await self._deduplicate_nodes_cmel(
+            creative_id=creative_id,
+            semantic_graph=semantic_graph,
+            similarity_threshold=0.92,  # High threshold to avoid false positives
+        )
+        
+        # Step 4: Convert nodes to Neo4j format and save (now includes frame_base64)
+        nodes_data = []
+        for node in semantic_graph.nodes:
+            # Skip nodes that were linked to existing ones
+            if node.id in dedup_result.get("linked_to_existing", {}):
+                continue
+            node_dict = node.to_neo4j_properties(include_frame=True)
+            nodes_data.append(node_dict)
+        
+        edges_data = []
+        for edge in semantic_graph.edges:
+            edges_data.append({
+                "source": edge.source,
+                "target": edge.target,
+                "relation": edge.relation,
+                "weight": edge.weight,
+                "description": edge.description,
+            })
+        
+        # Step 6: Save to Neo4j
+        metadata = {
+            "scene_type": semantic_graph.scene_type,
+            "visual_style": semantic_graph.visual_style,
+            "mood": semantic_graph.mood,
+        }
+        
+        save_stats = self._neo4j.save_semantic_graph(
+            creative_id=creative_id,
+            nodes=nodes_data,
+            edges=edges_data,
+            metadata={k: v for k, v in metadata.items() if v},
+        )
+        
+        # Create links to existing nodes (from deduplication)
+        links_created = await self._create_existing_node_links(
+            creative_id=creative_id,
+            linked_nodes=dedup_result.get("linked_to_existing", {}),
+        )
+        
+        stats["nodes"] = save_stats["nodes"]
+        stats["edges"] = save_stats["edges"]
+        stats["scene_type"] = semantic_graph.scene_type
+        stats["nodes_with_frames"] = attached_count
+        stats["deduplicated"] = dedup_result.get("deduplicated_count", 0)
+        stats["linked_to_existing"] = links_created
+        
+        logger.info(f"Unified semantic graph built: {stats}")
+        
+        # Step 7: Embed nodes for similarity search
+        asyncio.create_task(self._embed_semantic_nodes(creative_id, semantic_graph))
+        
+        return {
+            "pipeline": "semantic_graph",
+            "creative_id": creative_id,
+            "nodes": stats["nodes"],
+            "edges": stats["edges"],
+            "nodes_with_frames": attached_count,
+            "scene_type": stats["scene_type"],
+            "visual_style": semantic_graph.visual_style,
+            "mood": semantic_graph.mood,
+            "deduplicated": stats.get("deduplicated", 0),
+            "linked_to_existing": stats.get("linked_to_existing", 0),
+            "summary": semantic_graph.to_summary(),
+        }
+    
+    async def _embed_semantic_nodes(
+        self,
+        creative_id: str,
+        graph: SemanticGraph,
+    ) -> None:
+        """Embed semantic nodes for similarity search."""
+        try:
+            from src.services.embedder import get_embedding_service
+            from src.db.qdrant import get_qdrant_client
+            
+            embedder = get_embedding_service()
+            qdrant = get_qdrant_client()
+            
+            for node in graph.nodes:
+                # Create text representation for embedding
+                text_parts = [f"[{node.type}] {node.label}"]
+                if node.description:
+                    text_parts.append(node.description)
+                
+                # Add key attributes
+                attrs = node.get_attributes()
+                if attrs:
+                    for key, val in attrs.model_dump(exclude_none=True).items():
+                        if isinstance(val, str):
+                            text_parts.append(f"{key}: {val}")
+                
+                text = ". ".join(text_parts)
+                
+                # Generate embedding
+                embedding = await embedder.generate_embedding(text)
+                
+                # Store in Qdrant with asset_type for filtering
+                # Use UUID5 to generate deterministic UUID from creative_id + node.id
+                import uuid
+                point_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{creative_id}_{node.id}"))
+                
+                await qdrant.upsert_vector(
+                    point_id=point_uuid,
+                    vector=embedding,
+                    payload={
+                        "creative_id": creative_id,
+                        "node_id": node.id,
+                        "node_type": node.type,
+                        "asset_type": node.type,  # For filtering in search
+                        "label": node.label,
+                        "description": node.description or "",
+                    },
+                )
+            
+            logger.info(f"Embedded {len(graph.nodes)} semantic nodes for creative {creative_id}")
+            
+        except Exception as e:
+            logger.warning(f"Failed to embed semantic nodes: {e}")
+    
+    async def _deduplicate_nodes_cmel(
+        self,
+        creative_id: str,
+        semantic_graph: SemanticGraph,
+        similarity_threshold: float = 0.92,
+    ) -> Dict[str, Any]:
+        """
+        CMEL-style deduplication: find existing similar nodes and link to them.
+        
+        For each node in the new graph:
+        1. Generate embedding
+        2. Search for similar existing nodes in Qdrant
+        3. If similarity > threshold, link to existing node instead of creating new
+        
+        Returns:
+            Dict with:
+            - linked_to_existing: {new_node_id: existing_node_id}
+            - deduplicated_count: number of nodes linked to existing
+        """
+        result = {
+            "linked_to_existing": {},
+            "deduplicated_count": 0,
+        }
+        
+        try:
+            from src.services.embedder import get_embedding_service
+            from src.db.qdrant import get_qdrant_client
+            
+            embedder = get_embedding_service()
+            qdrant = get_qdrant_client()
+            
+            for node in semantic_graph.nodes:
+                # Build text representation for embedding
+                text_parts = [f"[{node.type}] {node.label}"]
+                if node.description:
+                    text_parts.append(node.description)
+                
+                # Add key attributes
+                attrs = node.get_attributes()
+                if attrs:
+                    attr_dict = attrs.model_dump(exclude_none=True)
+                    for key, val in attr_dict.items():
+                        if isinstance(val, str) and val:
+                            text_parts.append(f"{key}: {val}")
+                
+                text = ". ".join(text_parts)
+                
+                # Generate embedding
+                embedding = await embedder.generate_embedding(text)
+                
+                # Search for similar existing nodes (excluding current creative)
+                similar = await qdrant.search(
+                    query_vector=embedding,
+                    limit=3,
+                    asset_type=node.type,  # Only match same type
+                    score_threshold=similarity_threshold,
+                )
+                
+                # Filter out nodes from the same creative
+                for hit in similar:
+                    existing_creative_id = hit.get("payload", {}).get("creative_id", "")
+                    existing_node_id = hit.get("payload", {}).get("node_id", "")
+                    
+                    # Skip if from same creative
+                    if existing_creative_id == creative_id:
+                        continue
+                    
+                    # Found similar existing node - link to it
+                    if hit["score"] >= similarity_threshold:
+                        result["linked_to_existing"][node.id] = {
+                            "existing_node_id": existing_node_id,
+                            "existing_creative_id": existing_creative_id,
+                            "similarity": hit["score"],
+                            "label": hit.get("payload", {}).get("label", ""),
+                        }
+                        result["deduplicated_count"] += 1
+                        logger.info(
+                            f"CMEL: Linked {node.id} to existing {existing_node_id} "
+                            f"(similarity: {hit['score']:.3f})"
+                        )
+                        break  # Only link to best match
+            
+            if result["deduplicated_count"] > 0:
+                logger.info(
+                    f"CMEL deduplication: {result['deduplicated_count']} nodes linked to existing"
+                )
+            
+        except Exception as e:
+            logger.warning(f"CMEL deduplication failed (continuing without dedup): {e}")
+        
+        return result
+    
+    async def _create_existing_node_links(
+        self,
+        creative_id: str,
+        linked_nodes: Dict[str, Dict[str, Any]],
+    ) -> int:
+        """
+        Create SIMILAR_TO relationships between creative and existing nodes.
+        
+        Instead of duplicating nodes, we create links to existing similar nodes
+        in other creatives.
+        """
+        if not linked_nodes:
+            return 0
+        
+        links_created = 0
+        
+        try:
+            for new_node_id, link_info in linked_nodes.items():
+                existing_node_id = link_info["existing_node_id"]
+                existing_creative_id = link_info["existing_creative_id"]
+                similarity = link_info.get("similarity", 0.0)
+                
+                # Create SHARES_PATTERN relationship from creative to existing node
+                query = """
+                MATCH (c:Creative {id: $creative_id})
+                MATCH (n:UnifiedNode {id: $existing_node_id})
+                MERGE (c)-[r:SHARES_PATTERN]->(n)
+                SET r.similarity = $similarity,
+                    r.original_node_id = $new_node_id,
+                    r.source_creative_id = $existing_creative_id,
+                    r.created_at = datetime()
+                RETURN r
+                """
+                
+                result = self._neo4j.run_write_query(query, {
+                    "creative_id": creative_id,
+                    "existing_node_id": existing_node_id,
+                    "new_node_id": new_node_id,
+                    "existing_creative_id": existing_creative_id,
+                    "similarity": similarity,
+                })
+                
+                if result:
+                    links_created += 1
+            
+            logger.info(f"Created {links_created} SHARES_PATTERN links for creative {creative_id}")
+            
+        except Exception as e:
+            logger.warning(f"Failed to create existing node links: {e}")
+        
+        return links_created
     
     def _create_creative_node(
         self,
@@ -800,84 +1151,6 @@ class MMGraphRAGService(BaseRAGPipeline):
             "confidence": edge.get("confidence", 1.0),
         })
     
-    def _create_text_knowledge_node(self, creative_id: str, node: Dict):
-        """Create a text knowledge node."""
-        node_id = f"text_{creative_id}_{node.get('id', uuid4())}"
-        
-        query = """
-        MERGE (t:TextNode {id: $node_id})
-        SET t.type = $type,
-            t.content = $content,
-            t.source = $source,
-            t.sentiment = $sentiment,
-            t.persuasion_technique = $persuasion_technique,
-            t.timestamp_start = $timestamp_start,
-            t.timestamp_end = $timestamp_end
-        WITH t
-        MATCH (c:Creative {id: $creative_id})
-        MERGE (c)-[:HAS_TEXT_ELEMENT]->(t)
-        """
-        
-        timestamp_range = node.get("timestamp_range") or [None, None]
-        if not isinstance(timestamp_range, (list, tuple)):
-            timestamp_range = [None, None]
-        
-        self._neo4j.run_write_query(query, {
-            "node_id": node_id,
-            "creative_id": creative_id,
-            "type": node.get("type", "unknown"),
-            "content": node.get("content", ""),
-            "source": node.get("source", ""),
-            "sentiment": node.get("sentiment", "neutral"),
-            "persuasion_technique": node.get("persuasion_technique", "none"),
-            "timestamp_start": timestamp_range[0] if timestamp_range and len(timestamp_range) > 0 else None,
-            "timestamp_end": timestamp_range[1] if timestamp_range and len(timestamp_range) > 1 else None,
-        })
-        
-        return node_id
-    
-    def _create_text_edge(self, creative_id: str, edge: Dict):
-        """Create text knowledge edge (semantic relationship)."""
-        source_id = f"text_{creative_id}_{edge.get('source')}"
-        target_id = f"text_{creative_id}_{edge.get('target')}"
-        relation = edge.get("relation", "RELATED_TO").upper()
-        
-        query = f"""
-        MATCH (s:TextNode {{id: $source_id}})
-        MATCH (t:TextNode {{id: $target_id}})
-        MERGE (s)-[r:TEXT_{relation}]->(t)
-        SET r.confidence = $confidence
-        """
-        
-        self._neo4j.run_write_query(query, {
-            "source_id": source_id,
-            "target_id": target_id,
-            "confidence": edge.get("confidence", 1.0),
-        })
-    
-    def _create_cross_modal_link(self, creative_id: str, link: Dict):
-        """Create cross-modal link between scene and text nodes."""
-        visual_id = f"scene_{creative_id}_{link.get('visual_node_id')}"
-        text_id = f"text_{creative_id}_{link.get('text_node_id')}"
-        link_type = link.get("link_type", "RELATES_TO").upper()
-        
-        query = f"""
-        MATCH (v:SceneNode {{id: $visual_id}})
-        MATCH (t:TextNode {{id: $text_id}})
-        MERGE (v)-[r:CROSS_MODAL_{link_type}]->(t)
-        SET r.semantic_alignment = $semantic_alignment,
-            r.description = $description,
-            r.marketing_impact = $marketing_impact
-        """
-        
-        self._neo4j.run_write_query(query, {
-            "visual_id": visual_id,
-            "text_id": text_id,
-            "semantic_alignment": link.get("semantic_alignment", 0.5),
-            "description": link.get("description", ""),
-            "marketing_impact": link.get("marketing_impact", "medium"),
-        })
-    
     def _store_scene_summary(self, creative_id: str, summary: Dict):
         """Store scene summary as creative property."""
         query = """
@@ -903,28 +1176,215 @@ class MMGraphRAGService(BaseRAGPipeline):
         creative_id: str,
         extracted: ExtractedAssets,
     ) -> Dict[str, int]:
-        """Create legacy nodes from ExtractedAssets for compatibility."""
-        from src.services.graph_builder import get_graph_builder
+        """Create legacy nodes from ExtractedAssets for structured queries."""
+        from uuid import uuid4
         
-        # Use existing graph builder for legacy nodes
-        builder = get_graph_builder()
-        
-        # We'll just count, the actual creation happens via graph_builder
         stats = {
-            "hooks": len(extracted.hooks),
-            "speakers": len(extracted.speakers),
-            "objects": len(extracted.objects),
-            "emotions": len(extracted.emotions),
-            "ctas": len(extracted.ctas),
-            "scenarios": len(extracted.scenarios),
-            "contexts": len(extracted.contexts),
+            "hooks": 0,
+            "speakers": 0,
+            "objects": 0,
+            "emotions": 0,
+            "ctas": 0,
+            "scenarios": 0,
+            "contexts": 0,
         }
         
+        # Create Hook nodes
+        for hook in extracted.hooks:
+            hook_id = str(uuid4())
+            self._neo4j.create_hook_node(
+                hook_id=hook_id,
+                creative_id=creative_id,
+                description=hook.description,
+                hook_type=hook.hook_type,
+                text_content=hook.text_content,
+                confidence=hook.confidence,
+                timestamp_start=hook.timestamp_start,
+            )
+            stats["hooks"] += 1
+        
+        # Create Speaker nodes with all visual attributes
+        for speaker in extracted.speakers:
+            speaker_id = str(uuid4())
+            self._neo4j.create_speaker_node(
+                speaker_id=speaker_id,
+                creative_id=creative_id,
+                description=speaker.description,
+                gender=speaker.gender,
+                age_range=speaker.age_range,
+                role=speaker.role,
+                confidence=speaker.confidence,
+                # Extended visual attributes
+                perceived_ethnicity=getattr(speaker, 'perceived_ethnicity', None),
+                skin_tone=getattr(speaker, 'skin_tone', None),
+                body_type=getattr(speaker, 'body_type', None),
+                hair_color=getattr(speaker, 'hair_color', None),
+                hair_style=getattr(speaker, 'hair_style', None),
+                clothing_style=getattr(speaker, 'clothing_style', None),
+                clothing_type=getattr(speaker, 'clothing_type', None),
+                clothing_color=getattr(speaker, 'clothing_color', None),
+                clothing_description=getattr(speaker, 'clothing_description', None),
+                accessories=getattr(speaker, 'accessories', None),
+                expression_detail=getattr(speaker, 'expression_detail', None),
+            )
+            stats["speakers"] += 1
+        
+        # Create Object nodes with visual attributes
+        for obj in extracted.objects:
+            object_id = str(uuid4())
+            self._neo4j.create_object_node(
+                object_id=object_id,
+                creative_id=creative_id,
+                description=obj.description,
+                object_type=obj.object_type,
+                brand=obj.brand,
+                confidence=obj.confidence,
+                color=getattr(obj, 'color', None),
+                secondary_color=getattr(obj, 'secondary_color', None),
+                material=getattr(obj, 'material', None),
+                size=getattr(obj, 'size', None),
+                prominence=getattr(obj, 'prominence', None),
+            )
+            stats["objects"] += 1
+        
+        # Create Emotion nodes
+        for emotion in extracted.emotions:
+            emotion_id = str(uuid4())
+            self._neo4j.create_emotion_node(
+                emotion_id=emotion_id,
+                creative_id=creative_id,
+                description=emotion.description,
+                primary_emotion=emotion.primary_emotion,
+                intensity=emotion.intensity,
+                confidence=emotion.confidence,
+            )
+            stats["emotions"] += 1
+        
+        # Create CTA nodes
+        for cta in extracted.ctas:
+            cta_id = str(uuid4())
+            self._neo4j.create_cta_node(
+                cta_id=cta_id,
+                creative_id=creative_id,
+                description=cta.description,
+                text_content=cta.text_content,
+                cta_type=cta.cta_type,
+                urgency_level=cta.urgency_level,
+                confidence=cta.confidence,
+            )
+            stats["ctas"] += 1
+        
+        # Create Context nodes with attributes
+        for context in extracted.contexts:
+            context_id = str(uuid4())
+            self._neo4j.create_context_node(
+                context_id=context_id,
+                creative_id=creative_id,
+                description=context.description,
+                location_type=context.location_type,
+                mood=context.mood,
+                lighting=context.lighting,
+                confidence=context.confidence,
+                color_scheme=getattr(context, 'color_scheme', None),
+                indoor_outdoor=getattr(context, 'indoor_outdoor', None),
+                time_of_day=getattr(context, 'time_of_day', None),
+                room_type=getattr(context, 'room_type', None),
+                decor_style=getattr(context, 'decor_style', None),
+            )
+            stats["contexts"] += 1
+        
+        # Create Scenario nodes
+        for scenario in extracted.scenarios:
+            scenario_id = str(uuid4())
+            self._neo4j.create_scenario_node(
+                scenario_id=scenario_id,
+                creative_id=creative_id,
+                description=scenario.description,
+                setting=scenario.setting,
+                narrative_type=scenario.narrative_type,
+                confidence=scenario.confidence,
+            )
+            stats["scenarios"] += 1
+        
+        logger.info(f"Created legacy nodes for {creative_id}: {stats}")
         return stats
     
     # ========================================================================
     # QUERY INTERFACE (FULL MMGRAPHRAG PIPELINE)
     # ========================================================================
+    
+    def _is_structured_query(self, question: str) -> bool:
+        """
+        Detect if the question is about specific visual attributes.
+        
+        These questions are better answered with direct graph queries
+        rather than semantic search.
+        """
+        attribute_keywords = [
+            # Clothing
+            'wearing', 'dressed', 'shirt', 'dress', 'suit', 'clothes', 'clothing',
+            'red', 'blue', 'green', 'black', 'white', 'yellow', 'pink', 'color',
+            # Physical
+            'blonde', 'brunette', 'hair', 'tall', 'short',
+            # Demographics
+            'women', 'men', 'female', 'male', 'young', 'old',
+            # Aggregation
+            'how many', 'count', 'most common', 'frequently', 'distribution',
+            'which type', 'what type', 'какой тип', 'сколько',
+            # Russian
+            'красн', 'син', 'зелен', 'чёрн', 'бел', 'одет', 'рубашк', 'платье',
+            'волос', 'женщин', 'мужчин', 'спикер',
+        ]
+        
+        question_lower = question.lower()
+        return any(kw in question_lower for kw in attribute_keywords)
+    
+    async def query_structured(
+        self,
+        question: str,
+        return_cypher: bool = True,
+    ) -> QueryResult:
+        """
+        Execute a structured query using Text-to-Cypher.
+        
+        Best for questions about specific attributes like:
+        - "Show creatives with speakers in red shirts"
+        - "How many creatives feature women?"
+        - "What clothing colors are most common?"
+        """
+        start_time = time.time()
+        
+        try:
+            t2c = get_text_to_cypher_service()
+            result = await t2c.query(question, execute=True, return_cypher=return_cypher)
+            
+            execution_time = (time.time() - start_time) * 1000
+            
+            return QueryResult(
+                pipeline_type=self.pipeline_type.value,
+                success=result.get("error") is None,
+                answer=result.get("answer", "No answer generated"),
+                reasoning_path=[
+                    f"Query type: Structured (Text-to-Cypher)",
+                    f"Generated Cypher: {result.get('cypher', 'N/A')[:200]}...",
+                    f"Results count: {len(result.get('results', []))}",
+                ],
+                metrics=QueryMetrics(
+                    execution_time_ms=execution_time,
+                    nodes_explored=len(result.get("results", [])),
+                    paths_found=1,
+                    modalities_used=["graph"],
+                ),
+                raw_results=result if return_cypher else None,
+            )
+        except Exception as e:
+            logger.error(f"Structured query failed: {e}")
+            return QueryResult(
+                pipeline_type=self.pipeline_type.value,
+                success=False,
+                answer=f"Query failed: {str(e)}",
+                metrics=QueryMetrics(execution_time_ms=(time.time() - start_time) * 1000),
+            )
     
     async def query(
         self,
@@ -933,10 +1393,18 @@ class MMGraphRAGService(BaseRAGPipeline):
         return_raw_results: bool = False,
         creative_id: Optional[str] = None,
         use_full_pipeline: bool = True,
+        use_structured: Optional[bool] = None,
         **kwargs,
     ) -> QueryResult:
         """
         Execute multimodal query over knowledge graph using full MMGraphRAG pipeline.
+        
+        The query method now auto-detects whether to use structured (Text-to-Cypher)
+        or semantic (full pipeline) approach based on the question type.
+        
+        Structured queries are used for:
+        - Questions about specific visual attributes (colors, clothing, etc.)
+        - Aggregation questions (counts, distributions)
         
         Full pipeline (when use_full_pipeline=True):
         1. Question Analysis - Analyze intent, entities, and answerability
@@ -949,6 +1417,15 @@ class MMGraphRAGService(BaseRAGPipeline):
         
         All steps are traced for observability and debugging.
         """
+        # Auto-detect structured query if not specified
+        if use_structured is None:
+            use_structured = self._is_structured_query(question)
+        
+        # Use structured query path for attribute-based questions
+        if use_structured:
+            logger.info(f"Using structured query (Text-to-Cypher) for: {question[:50]}...")
+            return await self.query_structured(question, return_cypher=return_raw_results)
+        
         tracer = self._get_query_tracer()
         trace_id = tracer.start_trace(question, self.pipeline_type.value)
         start_time = time.time()
@@ -1136,7 +1613,7 @@ class MMGraphRAGService(BaseRAGPipeline):
             question=question,
             global_context=search_result.global_context,
             local_results=search_result.local_results,
-            path_insights=[pi["insight"] for pi in path_insights],
+            ranked_paths=ranked_paths if ranked_paths else None,
         )
         
         tracer.complete_step(step, {
@@ -1150,7 +1627,7 @@ class MMGraphRAGService(BaseRAGPipeline):
         step = tracer.start_step(
             TraceStepType.ANSWER_GENERATION,
             "Generate Grounded Answer",
-            {"context_length": len(str(aggregated_context.formatted_context))},
+            {"context_length": len(str(aggregated_context.to_dict()))},
         )
         
         generator = self._get_answer_generator()
@@ -1163,7 +1640,7 @@ class MMGraphRAGService(BaseRAGPipeline):
             "confidence": grounded_answer.confidence,
             "grounding_score": grounded_answer.grounding_score,
             "citations": len(grounded_answer.citations),
-            "is_unknown": grounded_answer.is_unknown,
+            "is_complete": grounded_answer.is_complete,
         })
         
         reasoning_path.append(f"Answer confidence: {grounded_answer.confidence:.2f}")
@@ -1224,15 +1701,11 @@ class MMGraphRAGService(BaseRAGPipeline):
         # Step 2: Retrieve visual scene context
         scene_context = await self._retrieve_scene_context(question, creative_id)
         
-        # Step 3: Retrieve cross-modal insights
-        cross_modal = await self._retrieve_cross_modal_insights(question, creative_id)
-        
-        # Step 4: Generate answer using multimodal context
-        answer, reasoning_path = await self._generate_multimodal_answer(
+        # Step 3: Generate answer using visual context
+        answer, reasoning_path = await self._generate_visual_answer(
             question=question,
             graph_context=graph_context,
             scene_context=scene_context,
-            cross_modal_insights=cross_modal,
         )
         
         # Complete trace
@@ -1247,10 +1720,10 @@ class MMGraphRAGService(BaseRAGPipeline):
             query=question,
             start_time=start_time,
             nodes_visited=len(graph_context.get("results", [])),
-            modalities_used=["text", "visual"] if scene_context else ["text"],
+            modalities_used=["visual"] if scene_context else [],
             confidence_score=0.85,
             reasoning_path=reasoning_path if return_reasoning else None,
-            graph_traversal_steps=len(cross_modal),
+            graph_traversal_steps=len(scene_context) if scene_context else 0,
         )
         
         return QueryResult(
@@ -1308,40 +1781,20 @@ class MMGraphRAGService(BaseRAGPipeline):
         
         return None
     
-    async def _retrieve_cross_modal_insights(
-        self,
-        question: str,
-        creative_id: Optional[str] = None,
-    ) -> List[Dict]:
-        """Retrieve cross-modal relationships."""
-        if creative_id:
-            cypher = """
-            MATCH (c:Creative {id: $creative_id})-[:HAS_SCENE_ELEMENT]->(s:SceneNode)
-            MATCH (s)-[r]->(t:TextNode)
-            WHERE type(r) STARTS WITH 'CROSS_MODAL_'
-            RETURN s.label as visual, t.content as text, type(r) as link_type, 
-                   r.description as description, r.marketing_impact as impact
-            """
-            return self._neo4j.run_query(cypher, {"creative_id": creative_id})
-        
-        return []
-    
     @retry(
         stop=stop_after_attempt(2),
         wait=wait_exponential(multiplier=1, min=2, max=15),
     )
-    async def _generate_multimodal_answer(
+    async def _generate_visual_answer(
         self,
         question: str,
         graph_context: Dict,
         scene_context: Optional[List[Dict]],
-        cross_modal_insights: List[Dict],
     ) -> Tuple[str, List[str]]:
-        """Generate answer using multimodal context."""
-        prompt = MULTIMODAL_QUERY_PROMPT.format(
+        """Generate answer using visual context only."""
+        prompt = VISUAL_QUERY_PROMPT.format(
             graph_context=json.dumps(graph_context.get("results", [])[:20], indent=2, default=str),
             scene_summary=json.dumps(scene_context[:10] if scene_context else [], indent=2, default=str),
-            cross_modal_insights=json.dumps(cross_modal_insights[:10], indent=2, default=str),
             question=question,
         )
         
@@ -1360,8 +1813,7 @@ class MMGraphRAGService(BaseRAGPipeline):
             f"Query: {question}",
             f"Retrieved {len(graph_context.get('results', []))} graph context nodes",
             f"Retrieved {len(scene_context) if scene_context else 0} scene elements",
-            f"Found {len(cross_modal_insights)} cross-modal connections",
-            "Generated multimodal answer combining visual and text context",
+            "Generated answer using visual scene context",
         ]
         
         return answer, reasoning_path

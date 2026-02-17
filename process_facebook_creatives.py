@@ -70,7 +70,7 @@ async def process_creative(
 
 async def main():
     # Paths
-    scrapers_dir = Path(__file__).parent.parent / "scrapers"
+    scrapers_dir = Path(__file__).parent / "scrapers"  # Now integrated within the project
     manifest_path = scrapers_dir / "output-test" / "creatives" / "manifest.json"
     ads_json_path = scrapers_dir / "output-test" / "ads-2025-12-09T12-46-59.json"
     videos_dir = scrapers_dir / "output-test" / "creatives" / "videos"

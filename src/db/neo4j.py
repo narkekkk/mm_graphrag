@@ -221,14 +221,37 @@ class Neo4jClient:
         age_range: Optional[str] = None,
         role: Optional[str] = None,
         confidence: float = 1.0,
+        # Extended visual attributes
+        perceived_ethnicity: Optional[str] = None,
+        skin_tone: Optional[str] = None,
+        body_type: Optional[str] = None,
+        hair_color: Optional[str] = None,
+        hair_style: Optional[str] = None,
+        clothing_style: Optional[str] = None,
+        clothing_type: Optional[str] = None,
+        clothing_color: Optional[str] = None,
+        clothing_description: Optional[str] = None,
+        accessories: Optional[list] = None,
+        expression_detail: Optional[str] = None,
     ) -> None:
-        """Create a Speaker node and link to Creative."""
+        """Create a Speaker node with detailed visual attributes and link to Creative."""
         query = """
         MERGE (s:Speaker {id: $speaker_id})
         SET s.description = $description,
             s.gender = $gender,
             s.age_range = $age_range,
-            s.confidence = $confidence
+            s.confidence = $confidence,
+            s.perceived_ethnicity = $perceived_ethnicity,
+            s.skin_tone = $skin_tone,
+            s.body_type = $body_type,
+            s.hair_color = $hair_color,
+            s.hair_style = $hair_style,
+            s.clothing_style = $clothing_style,
+            s.clothing_type = $clothing_type,
+            s.clothing_color = $clothing_color,
+            s.clothing_description = $clothing_description,
+            s.accessories = $accessories,
+            s.expression_detail = $expression_detail
         WITH s
         MATCH (c:Creative {id: $creative_id})
         MERGE (c)-[:FEATURES]->(s)
@@ -240,6 +263,17 @@ class Neo4jClient:
             "gender": gender,
             "age_range": age_range,
             "confidence": confidence,
+            "perceived_ethnicity": perceived_ethnicity,
+            "skin_tone": skin_tone,
+            "body_type": body_type,
+            "hair_color": hair_color,
+            "hair_style": hair_style,
+            "clothing_style": clothing_style,
+            "clothing_type": clothing_type,
+            "clothing_color": clothing_color,
+            "clothing_description": clothing_description,
+            "accessories": accessories or [],
+            "expression_detail": expression_detail,
         })
         
         # Link to role if provided
@@ -254,13 +288,32 @@ class Neo4jClient:
         object_type: Optional[str] = None,
         brand: Optional[str] = None,
         confidence: float = 1.0,
+        # Extended visual attributes
+        color: Optional[str] = None,
+        secondary_color: Optional[str] = None,
+        material: Optional[str] = None,
+        size: Optional[str] = None,
+        condition: Optional[str] = None,
+        prominence: Optional[str] = None,
+        position: Optional[str] = None,
+        interacted_by: Optional[str] = None,
+        interaction_type: Optional[str] = None,
     ) -> None:
-        """Create an Object node and link to Creative."""
+        """Create an Object node with detailed visual attributes and link to Creative."""
         query = """
         MERGE (o:Object {id: $object_id})
         SET o.description = $description,
             o.brand = $brand,
-            o.confidence = $confidence
+            o.confidence = $confidence,
+            o.color = $color,
+            o.secondary_color = $secondary_color,
+            o.material = $material,
+            o.size = $size,
+            o.condition = $condition,
+            o.prominence = $prominence,
+            o.position = $position,
+            o.interacted_by = $interacted_by,
+            o.interaction_type = $interaction_type
         WITH o
         MATCH (c:Creative {id: $creative_id})
         MERGE (c)-[:SHOWS]->(o)
@@ -271,6 +324,15 @@ class Neo4jClient:
             "description": description,
             "brand": brand,
             "confidence": confidence,
+            "color": color,
+            "secondary_color": secondary_color,
+            "material": material,
+            "size": size,
+            "condition": condition,
+            "prominence": prominence,
+            "position": position,
+            "interacted_by": interacted_by,
+            "interaction_type": interaction_type,
         })
         
         # Link to object type if provided
@@ -381,15 +443,34 @@ class Neo4jClient:
         mood: Optional[str] = None,
         lighting: Optional[str] = None,
         confidence: float = 1.0,
+        # Extended attributes
+        color_scheme: Optional[str] = None,
+        indoor_outdoor: Optional[str] = None,
+        time_of_day: Optional[str] = None,
+        weather: Optional[str] = None,
+        season: Optional[str] = None,
+        room_type: Optional[str] = None,
+        decor_style: Optional[str] = None,
+        camera_angle: Optional[str] = None,
+        shot_type: Optional[str] = None,
     ) -> None:
-        """Create a Context node and link to Creative."""
+        """Create a Context node with detailed attributes and link to Creative."""
         query = """
         MERGE (ctx:Context {id: $context_id})
         SET ctx.description = $description,
             ctx.location_type = $location_type,
             ctx.mood = $mood,
             ctx.lighting = $lighting,
-            ctx.confidence = $confidence
+            ctx.confidence = $confidence,
+            ctx.color_scheme = $color_scheme,
+            ctx.indoor_outdoor = $indoor_outdoor,
+            ctx.time_of_day = $time_of_day,
+            ctx.weather = $weather,
+            ctx.season = $season,
+            ctx.room_type = $room_type,
+            ctx.decor_style = $decor_style,
+            ctx.camera_angle = $camera_angle,
+            ctx.shot_type = $shot_type
         WITH ctx
         MATCH (c:Creative {id: $creative_id})
         MERGE (c)-[:SET_IN]->(ctx)
@@ -402,6 +483,15 @@ class Neo4jClient:
             "mood": mood,
             "lighting": lighting,
             "confidence": confidence,
+            "color_scheme": color_scheme,
+            "indoor_outdoor": indoor_outdoor,
+            "time_of_day": time_of_day,
+            "weather": weather,
+            "season": season,
+            "room_type": room_type,
+            "decor_style": decor_style,
+            "camera_angle": camera_angle,
+            "shot_type": shot_type,
         })
         
         # Link to setting type if provided
@@ -466,6 +556,47 @@ class Neo4jClient:
             "object_id": object_id,
         })
     
+    # Cross-creative linking methods
+    
+    def link_similar_scene_nodes(
+        self,
+        source_node_id: str,
+        target_node_id: str,
+        similarity_score: float,
+    ) -> None:
+        """Create a SIMILAR_TO relationship between two SceneNodes."""
+        query = """
+        MATCH (s1:SceneNode {id: $source_id})
+        MATCH (s2:SceneNode {id: $target_id})
+        MERGE (s1)-[r:SIMILAR_TO]->(s2)
+        SET r.similarity_score = $score,
+            r.created_at = datetime()
+        """
+        self.run_write_query(query, {
+            "source_id": source_node_id,
+            "target_id": target_node_id,
+            "score": similarity_score,
+        })
+    
+    def get_similar_scene_nodes(
+        self,
+        node_id: str,
+        limit: int = 10,
+    ) -> List[Dict]:
+        """Get scene nodes similar to a given node."""
+        query = """
+        MATCH (s1:SceneNode {id: $node_id})-[r:SIMILAR_TO]->(s2:SceneNode)
+        MATCH (s2)<-[:HAS_SCENE_ELEMENT]-(c:Creative)
+        RETURN s2.id as node_id, s2.label as label, s2.type as node_type,
+               r.similarity_score as score, c.id as creative_id, c.file_name as file_name
+        ORDER BY r.similarity_score DESC
+        LIMIT $limit
+        """
+        return self.run_query(query, {
+            "node_id": node_id,
+            "limit": limit,
+        })
+    
     # Delete methods
     
     def delete_creative_subgraph(self, creative_id: str) -> None:
@@ -473,7 +604,7 @@ class Neo4jClient:
         query = """
         MATCH (c:Creative {id: $creative_id})
         OPTIONAL MATCH (c)-[r1]->(n)
-        WHERE n:Hook OR n:Speaker OR n:Object OR n:Emotion OR n:CTA OR n:Scenario OR n:Context
+        WHERE n:Hook OR n:Speaker OR n:Object OR n:Emotion OR n:CTA OR n:Scenario OR n:Context OR n:SceneNode
         DETACH DELETE n
         DETACH DELETE c
         """
@@ -511,6 +642,225 @@ class Neo4jClient:
         """
         results = self.run_query(query)
         return {r["label"]: r["count"] for r in results}
+    
+    # =========================================================================
+    # UNIFIED SEMANTIC GRAPH METHODS
+    # =========================================================================
+    
+    def create_unified_node(
+        self,
+        creative_id: str,
+        node_id: str,
+        node_type: str,
+        label: str,
+        properties: Dict,
+    ) -> None:
+        """
+        Create a unified semantic node with dynamic labels.
+        
+        The node will have labels: UnifiedNode, <node_type> (e.g., SPEAKER, OBJECT)
+        This allows queries like:
+        - MATCH (n:SPEAKER) WHERE n.clothing_color = 'red'
+        - MATCH (n:UnifiedNode) WHERE n.type = 'SPEAKER'
+        """
+        # Build property string dynamically
+        prop_keys = list(properties.keys())
+        set_clauses = ", ".join([f"n.{k} = ${k}" for k in prop_keys])
+        
+        query = f"""
+        MERGE (n:UnifiedNode:{node_type} {{id: $node_id}})
+        SET {set_clauses}
+        WITH n
+        MATCH (c:Creative {{id: $creative_id}})
+        MERGE (c)-[:HAS_ELEMENT]->(n)
+        """
+        
+        params = {"node_id": node_id, "creative_id": creative_id, **properties}
+        self.run_write_query(query, params)
+    
+    def create_semantic_edge(
+        self,
+        source_id: str,
+        target_id: str,
+        relation_type: str,
+        properties: Optional[Dict] = None,
+    ) -> None:
+        """
+        Create a relationship between two unified nodes.
+        
+        Uses dynamic relationship type for queries like:
+        - MATCH (s:SPEAKER)-[:HOLDS]->(o:OBJECT)
+        """
+        props = properties or {}
+        
+        if props:
+            prop_keys = list(props.keys())
+            set_clause = "SET " + ", ".join([f"r.{k} = ${k}" for k in prop_keys])
+        else:
+            set_clause = ""
+        
+        query = f"""
+        MATCH (s:UnifiedNode {{id: $source_id}})
+        MATCH (t:UnifiedNode {{id: $target_id}})
+        MERGE (s)-[r:{relation_type}]->(t)
+        {set_clause}
+        """
+        
+        params = {"source_id": source_id, "target_id": target_id, **props}
+        self.run_write_query(query, params)
+    
+    def save_semantic_graph(
+        self,
+        creative_id: str,
+        nodes: List[Dict],
+        edges: List[Dict],
+        metadata: Optional[Dict] = None,
+    ) -> Dict[str, int]:
+        """
+        Save a complete semantic graph to Neo4j.
+        
+        Args:
+            creative_id: Creative this graph belongs to
+            nodes: List of node dicts with id, type, and properties
+            edges: List of edge dicts with source, target, relation
+            metadata: Optional creative-level metadata
+            
+        Returns:
+            Stats about created nodes and edges
+        """
+        stats = {"nodes": 0, "edges": 0}
+        
+        # Update creative with metadata
+        if metadata:
+            meta_props = ", ".join([f"c.{k} = ${k}" for k in metadata.keys()])
+            self.run_write_query(
+                f"MATCH (c:Creative {{id: $cid}}) SET {meta_props}",
+                {"cid": creative_id, **metadata}
+            )
+        
+        # Create nodes
+        for node in nodes:
+            node_id = node.get("id")
+            node_type = node.get("type", "OBJECT")
+            label = node.get("label", "Unknown")
+            
+            # Flatten properties
+            props = {
+                "label": label,
+                "type": node_type,
+            }
+            
+            # Add all other properties
+            for key, value in node.items():
+                if key not in ("id", "type") and value is not None:
+                    if isinstance(value, dict):
+                        # Flatten nested dicts
+                        for sub_key, sub_val in value.items():
+                            if sub_val is not None:
+                                props[sub_key] = sub_val
+                    elif isinstance(value, list):
+                        props[key] = value
+                    else:
+                        props[key] = value
+            
+            self.create_unified_node(creative_id, node_id, node_type, label, props)
+            stats["nodes"] += 1
+        
+        # Create edges
+        for edge in edges:
+            source = edge.get("source")
+            target = edge.get("target")
+            relation = edge.get("relation", "RELATED_TO")
+            
+            edge_props = {
+                k: v for k, v in edge.items() 
+                if k not in ("source", "target", "relation") and v is not None
+            }
+            
+            self.create_semantic_edge(source, target, relation, edge_props)
+            stats["edges"] += 1
+        
+        return stats
+    
+    def query_speakers_by_attributes(
+        self,
+        clothing_color: Optional[str] = None,
+        gender: Optional[str] = None,
+        hair_color: Optional[str] = None,
+    ) -> List[Dict]:
+        """
+        Query speakers by visual attributes.
+        
+        Now uses unified nodes with direct attribute access.
+        """
+        conditions = ["n:SPEAKER"]
+        params = {}
+        
+        if clothing_color:
+            conditions.append("(n.clothing_color CONTAINS $clothing_color OR n.clothing_description CONTAINS $clothing_color)")
+            params["clothing_color"] = clothing_color.lower()
+        
+        if gender:
+            conditions.append("n.gender = $gender")
+            params["gender"] = gender.lower()
+        
+        if hair_color:
+            conditions.append("n.hair_color CONTAINS $hair_color")
+            params["hair_color"] = hair_color.lower()
+        
+        where_clause = " AND ".join(conditions)
+        
+        query = f"""
+        MATCH (c:Creative)-[:HAS_ELEMENT]->(n:UnifiedNode)
+        WHERE {where_clause}
+        RETURN c.id as creative_id,
+               c.file_name as file_name,
+               n.id as speaker_id,
+               n.label as speaker_label,
+               n.clothing_color as clothing_color,
+               n.clothing_description as clothing_description,
+               n.gender as gender,
+               n.hair_color as hair_color
+        """
+        
+        return self.run_query(query, params)
+    
+    def find_interactions(
+        self,
+        speaker_attribute: Optional[str] = None,
+        object_type: Optional[str] = None,
+        relation: str = "HOLDS",
+    ) -> List[Dict]:
+        """
+        Find speaker-object interactions.
+        
+        Example: "speakers holding phones"
+        """
+        speaker_cond = ""
+        object_cond = ""
+        params = {"relation": relation}
+        
+        if speaker_attribute:
+            speaker_cond = f"AND (s.clothing_color CONTAINS $speaker_attr OR s.label CONTAINS $speaker_attr)"
+            params["speaker_attr"] = speaker_attribute.lower()
+        
+        if object_type:
+            object_cond = f"AND (o.category CONTAINS $object_type OR o.label CONTAINS $object_type)"
+            params["object_type"] = object_type.lower()
+        
+        query = f"""
+        MATCH (c:Creative)-[:HAS_ELEMENT]->(s:SPEAKER)
+        MATCH (s)-[r:{relation}]->(o:OBJECT)
+        WHERE 1=1 {speaker_cond} {object_cond}
+        RETURN c.id as creative_id,
+               s.label as speaker,
+               s.clothing_color as speaker_clothing,
+               r as relation,
+               o.label as object,
+               o.brand as object_brand
+        """
+        
+        return self.run_query(query, params)
 
 
 # Singleton instance

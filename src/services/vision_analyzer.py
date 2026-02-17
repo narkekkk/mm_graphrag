@@ -1,28 +1,34 @@
-"""Vision Analyzer service using Gemini 3 Pro for creative analysis."""
+"""Vision Analyzer service using Gemini for creative analysis."""
 
 import asyncio
 import base64
 import json
 import tempfile
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from tenacity import retry, stop_after_attempt, wait_exponential
 import structlog
 
 from src.core.config import get_settings
 from src.models.asset import ExtractedAssets
+from src.models.semantic_graph import (
+    SemanticGraph, UnifiedNode, GraphEdge,
+    SpeakerAttributes, ObjectAttributes, LocationAttributes,
+    TextAttributes, HookAttributes, CTAAttributes,
+    UIElementAttributes, BrandAttributes, EmotionAttributes,
+)
 from src.services.storage import get_storage_service
+from src.services.video_processor import get_video_processor, AssetFrame
+from prompts.semantic_graph_prompt import SEMANTIC_GRAPH_PROMPT
 
 settings = get_settings()
 logger = structlog.get_logger()
-
-# Configure Gemini
-genai.configure(api_key=settings.google_api_key)
 
 # Thread pool for CPU-bound operations
 _thread_pool = ThreadPoolExecutor(max_workers=4)
@@ -59,10 +65,13 @@ Return your analysis as a JSON object with the following structure:
       "perceived_ethnicity": "Perceived ethnic background if clearly visible",
       "skin_tone": "light|medium|tan|dark",
       "body_type": "slim|athletic|average|curvy|plus_size",
-      "hair_color": "Hair color if visible",
+      "hair_color": "Hair color if visible (blonde|brown|black|red|gray|etc)",
       "hair_style": "Hair style description",
       "clothing_style": "casual|business|athletic|formal|trendy|uniform",
-      "accessories": ["List of visible accessories"],
+      "clothing_type": "Type of clothing: shirt|t-shirt|blouse|dress|suit|hoodie|jacket|sweater|tank_top|polo|other",
+      "clothing_color": "Primary color of clothing: red|blue|green|black|white|yellow|pink|orange|purple|gray|brown|beige|other",
+      "clothing_description": "Full description of what the speaker is wearing",
+      "accessories": ["List of visible accessories: glasses|watch|necklace|earrings|hat|bag|etc"],
       "expression_detail": "Detailed facial expression beyond basic emotion",
       "timestamp_start": 0.0,
       "timestamp_end": null,
@@ -153,10 +162,15 @@ Return ONLY the JSON object, no additional text."""
 
 
 class VisionAnalyzer:
-    """Service for analyzing creatives using Gemini 3 Pro."""
+    """Service for analyzing creatives using Gemini vision model."""
     
     def __init__(self):
-        self._model = genai.GenerativeModel(settings.vision_model)
+        # Create client with current API key (not cached at module level)
+        api_key = settings.google_api_key
+        model_name = settings.vision_model
+        logger.info(f"Initializing VisionAnalyzer with model: {model_name}, API key: {api_key[:20] if api_key else 'None'}...")
+        self._client = genai.Client(api_key=api_key)
+        self._model_name = model_name
         self._storage = get_storage_service()
     
     @retry(
@@ -174,25 +188,24 @@ class VisionAnalyzer:
         Returns:
             ExtractedAssets containing all identified elements
         """
-        logger.info("Analyzing image with Gemini 3 Pro")
+        logger.info("Analyzing image with Gemini vision model")
         
         # Prepare image for Gemini
-        image_part = {
-            "mime_type": mime_type,
-            "data": base64.b64encode(image_data).decode("utf-8"),
-        }
+        image_part = types.Part.from_bytes(data=image_data, mime_type=mime_type)
         
         try:
-            response = self._model.generate_content(
-                [EXTRACTION_PROMPT, image_part],
-                generation_config=genai.GenerationConfig(
+            response = self._client.models.generate_content(
+                model=self._model_name,
+                contents=[EXTRACTION_PROMPT, image_part],
+                config=types.GenerateContentConfig(
                     temperature=0.1,
                     response_mime_type="application/json",
                 ),
             )
             
             # Parse response
-            result = self._parse_response(response.text)
+            response_text = self._extract_response_text(response)
+            result = self._parse_response(response_text)
             logger.info(f"Extracted {self._count_assets(result)} assets from image")
             return result
             
@@ -208,7 +221,7 @@ class VisionAnalyzer:
         self, 
         video_data: bytes, 
         mime_type: str = "video/mp4",
-        use_fast_mode: bool = True,
+        use_fast_mode: bool | None = None,
     ) -> ExtractedAssets:
         """
         Analyze a video and extract marketing assets.
@@ -218,10 +231,15 @@ class VisionAnalyzer:
             mime_type: MIME type of the video
             use_fast_mode: If True, extracts keyframes and analyzes as images (much faster).
                           If False, uploads full video to Gemini (slower but more accurate for temporal analysis).
+                          If None, uses settings.use_full_video_mode to determine (default).
             
         Returns:
             ExtractedAssets containing all identified elements
         """
+        # Determine mode from settings if not explicitly specified
+        if use_fast_mode is None:
+            use_fast_mode = not settings.use_full_video_mode
+        
         if use_fast_mode:
             logger.info("Analyzing video with fast keyframe extraction mode")
             return await self._analyze_video_fast(video_data)
@@ -229,23 +247,22 @@ class VisionAnalyzer:
         logger.info("Analyzing video with Gemini full video upload mode")
         return await self._analyze_video_full(video_data, mime_type)
     
-    async def _analyze_video_fast(self, video_data: bytes, max_keyframes: int = 8) -> ExtractedAssets:
+    async def _analyze_video_fast(self, video_data: bytes) -> ExtractedAssets:
         """
-        Fast video analysis using keyframe extraction.
+        Fast video analysis using time-based frame extraction.
         
-        Extracts key frames locally using OpenCV and analyzes them as images.
-        Much faster than uploading full video to Gemini.
+        Extracts frames at regular intervals (configured in settings.frame_extraction_interval)
+        and analyzes them using the vision model.
         """
         import time
         start_time = time.time()
         
-        # Extract keyframes in a thread pool (CPU-bound operation)
+        # Extract frames at regular intervals in a thread pool (CPU-bound operation)
         loop = asyncio.get_event_loop()
         keyframes = await loop.run_in_executor(
             _thread_pool,
             self._extract_keyframes_sync,
             video_data,
-            max_keyframes,
         )
         
         extraction_time = time.time() - start_time
@@ -261,10 +278,7 @@ class VisionAnalyzer:
         # Prepare all images for batch-style analysis
         image_parts = []
         for i, (frame_data, timestamp) in enumerate(keyframes):
-            image_parts.append({
-                "mime_type": "image/jpeg",
-                "data": base64.b64encode(frame_data).decode("utf-8"),
-            })
+            image_parts.append(types.Part.from_bytes(data=frame_data, mime_type="image/jpeg"))
         
         # Create a prompt that handles multiple frames
         multi_frame_prompt = self._create_multi_frame_prompt(len(keyframes), [ts for _, ts in keyframes])
@@ -272,15 +286,18 @@ class VisionAnalyzer:
         try:
             # Send all frames at once with the multi-frame prompt
             content = [multi_frame_prompt] + image_parts
-            response = self._model.generate_content(
-                content,
-                generation_config=genai.GenerationConfig(
+            logger.info(f"Calling Gemini API with model: {self._model_name}, {len(image_parts)} images")
+            response = self._client.models.generate_content(
+                model=self._model_name,
+                contents=content,
+                config=types.GenerateContentConfig(
                     temperature=0.1,
                     response_mime_type="application/json",
                 ),
             )
             
-            result = self._parse_response(response.text)
+            response_text = self._extract_response_text(response)
+            result = self._parse_response(response_text)
             
             analysis_time = time.time() - analysis_start
             total_time = time.time() - start_time
@@ -293,12 +310,17 @@ class VisionAnalyzer:
             logger.error(f"Failed to analyze video keyframes: {e}")
             raise
     
-    def _extract_keyframes_sync(self, video_data: bytes, max_frames: int = 8) -> List[Tuple[bytes, float]]:
+    def _extract_keyframes_sync(self, video_data: bytes) -> List[Tuple[bytes, float]]:
         """
-        Synchronously extract keyframes from video using scene change detection.
+        Synchronously extract frames from video at regular time intervals.
+        
+        Uses settings.frame_extraction_interval (default 0.3s) to determine
+        how often to extract a frame.
         
         Returns list of (jpeg_bytes, timestamp) tuples.
         """
+        frame_interval = settings.frame_extraction_interval
+        
         # Save to temp file
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
             tmp.write(video_data)
@@ -308,64 +330,37 @@ class VisionAnalyzer:
             cap = cv2.VideoCapture(tmp_path)
             
             if not cap.isOpened():
-                logger.error("Could not open video file for keyframe extraction")
+                logger.error("Could not open video file for frame extraction")
                 return []
             
             fps = cap.get(cv2.CAP_PROP_FPS)
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             duration = total_frames / fps if fps > 0 else 0
             
-            keyframes = []
-            prev_frame = None
-            scene_changes = []
+            if duration <= 0:
+                logger.error("Could not determine video duration")
+                cap.release()
+                return []
             
-            # First pass: detect scene changes
-            frame_idx = 0
-            while True:
-                ret, frame = cap.read()
-                if not ret:
+            # Calculate number of frames to extract based on interval
+            num_frames = max(1, int(duration / frame_interval))
+            
+            logger.info(f"Extracting {num_frames} frames from {duration:.1f}s video (interval: {frame_interval}s)")
+            
+            keyframes = []
+            
+            # Extract frames at regular time intervals
+            for i in range(num_frames):
+                timestamp = i * frame_interval
+                frame_idx = int(timestamp * fps)
+                
+                # Ensure we don't go past the end
+                if frame_idx >= total_frames:
                     break
                 
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                
-                if prev_frame is not None:
-                    diff = cv2.absdiff(gray, prev_frame)
-                    score = np.mean(diff)
-                    if score > 25:  # Scene change threshold
-                        timestamp = frame_idx / fps if fps > 0 else 0
-                        scene_changes.append((frame_idx, score, timestamp))
-                
-                prev_frame = gray
-                frame_idx += 1
-            
-            # Select frames: always include first and last, plus top scene changes
-            selected_frames = set()
-            
-            # First frame
-            selected_frames.add(0)
-            
-            # Last frame (or near-last)
-            if total_frames > 1:
-                selected_frames.add(max(0, total_frames - 2))
-            
-            # Sort scene changes by score and add top ones
-            scene_changes.sort(key=lambda x: x[1], reverse=True)
-            for frame_idx, score, ts in scene_changes[:max_frames - 2]:
-                selected_frames.add(frame_idx)
-            
-            # If we don't have enough, sample uniformly
-            if len(selected_frames) < max_frames:
-                interval = max(1, total_frames // max_frames)
-                for i in range(max_frames):
-                    frame_idx = min(i * interval, total_frames - 1)
-                    selected_frames.add(frame_idx)
-            
-            # Extract selected frames
-            selected_list = sorted(list(selected_frames))[:max_frames]
-            
-            for frame_idx in selected_list:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
                 ret, frame = cap.read()
+                
                 if ret:
                     # Resize if too large (saves API bandwidth)
                     h, w = frame.shape[:2]
@@ -378,10 +373,11 @@ class VisionAnalyzer:
                     encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), 85]
                     _, buffer = cv2.imencode('.jpg', frame, encode_param)
                     
-                    timestamp = frame_idx / fps if fps > 0 else 0
                     keyframes.append((buffer.tobytes(), timestamp))
             
             cap.release()
+            
+            logger.info(f"Successfully extracted {len(keyframes)} frames")
             return keyframes
             
         finally:
@@ -531,7 +527,7 @@ Return ONLY the JSON object, no additional text."""
         
         try:
             # Upload video to Gemini
-            video_file = genai.upload_file(tmp_path, mime_type=mime_type)
+            video_file = self._client.files.upload(file=tmp_path, config={"mime_type": mime_type})
             
             # Wait for processing
             import time
@@ -540,25 +536,27 @@ Return ONLY the JSON object, no additional text."""
                 if time.time() - start_time > 600:  # 10 min timeout
                     raise TimeoutError("Video processing timed out")
                 time.sleep(5)
-                video_file = genai.get_file(video_file.name)
+                video_file = self._client.files.get(name=video_file.name)
             
             if video_file.state.name == "FAILED":
                 raise ValueError(f"Video processing failed: {video_file.state.name}")
             
             # Generate analysis
-            response = self._model.generate_content(
-                [EXTRACTION_PROMPT, video_file],
-                generation_config=genai.GenerationConfig(
+            response = self._client.models.generate_content(
+                model=self._model_name,
+                contents=[EXTRACTION_PROMPT, video_file],
+                config=types.GenerateContentConfig(
                     temperature=0.1,
                     response_mime_type="application/json",
                 ),
             )
             
             # Clean up uploaded file
-            genai.delete_file(video_file.name)
+            self._client.files.delete(name=video_file.name)
             
             # Parse response
-            result = self._parse_response(response.text)
+            response_text = self._extract_response_text(response)
+            result = self._parse_response(response_text)
             logger.info(f"Extracted {self._count_assets(result)} assets from video")
             return result
             
@@ -609,6 +607,16 @@ Return ONLY the JSON object, no additional text."""
         else:
             return await self.analyze_image(file_data, mime_type)
     
+    def _extract_response_text(self, response) -> str:
+        """Extract text from the new google.genai response format."""
+        # Try the new format first
+        if response.candidates and response.candidates[0].content and response.candidates[0].content.parts:
+            return response.candidates[0].content.parts[0].text or ""
+        # Fallback to .text attribute
+        if hasattr(response, 'text') and response.text:
+            return response.text
+        return ""
+    
     def _parse_response(self, response_text: str) -> ExtractedAssets:
         """Parse LLM response into ExtractedAssets model."""
         try:
@@ -622,6 +630,20 @@ Return ONLY the JSON object, no additional text."""
                 text = text[:-3]
             
             data = json.loads(text)
+            
+            # Handle case when API returns a list instead of dict
+            if isinstance(data, list):
+                logger.warning(f"API returned list instead of dict, attempting to extract first object")
+                if data and isinstance(data[0], dict):
+                    data = data[0]
+                else:
+                    # Try to merge list items if they look like partial results
+                    merged = {}
+                    for item in data:
+                        if isinstance(item, dict):
+                            merged.update(item)
+                    data = merged if merged else {"overall_summary": "API returned unexpected list format"}
+            
             return ExtractedAssets(**data)
             
         except json.JSONDecodeError as e:
@@ -630,6 +652,12 @@ Return ONLY the JSON object, no additional text."""
             # Return empty result on parse failure
             return ExtractedAssets(
                 overall_summary="Failed to parse LLM response",
+            )
+        except TypeError as e:
+            logger.error(f"Failed to create ExtractedAssets: {e}")
+            logger.debug(f"Data type: {type(data)}, data: {str(data)[:500]}")
+            return ExtractedAssets(
+                overall_summary=f"Failed to parse response: {str(e)}",
             )
     
     def _count_assets(self, assets: ExtractedAssets) -> int:
@@ -643,6 +671,294 @@ Return ONLY the JSON object, no additional text."""
             len(assets.ctas) +
             len(assets.emotions)
         )
+    
+    # =========================================================================
+    # SEMANTIC GRAPH EXTRACTION (Unified approach)
+    # =========================================================================
+    
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=4, max=60),
+    )
+    async def extract_semantic_graph(
+        self,
+        video_data: bytes,
+        mime_type: str = "video/mp4",
+    ) -> SemanticGraph:
+        """
+        Extract a unified semantic graph from video.
+        
+        This is the NEW unified approach that combines:
+        - Business entities (Speaker, Object, Hook, CTA)
+        - Visual structure (spatial relationships)
+        - Rich attributes (clothing_color, brand, etc.)
+        
+        All in ONE graph structure, eliminating the legacy split.
+        
+        Args:
+            video_data: Raw video bytes
+            mime_type: Video MIME type
+            
+        Returns:
+            SemanticGraph with nodes and edges
+        """
+        logger.info("Extracting semantic graph from video (unified approach)")
+        
+        # Upload video to Gemini
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+            tmp.write(video_data)
+            tmp_path = tmp.name
+        
+        try:
+            # Upload file
+            video_file = self._client.files.upload(file=tmp_path)
+            
+            # Wait for processing
+            timeout = 600  # 10 minutes
+            start_time = asyncio.get_event_loop().time()
+            
+            while video_file.state.name == "PROCESSING":
+                if asyncio.get_event_loop().time() - start_time > timeout:
+                    raise TimeoutError("Video processing timed out")
+                await asyncio.sleep(2)
+                video_file = self._client.files.get(name=video_file.name)
+            
+            if video_file.state.name != "ACTIVE":
+                raise ValueError(f"Video processing failed: {video_file.state.name}")
+            
+            # Generate semantic graph
+            response = self._client.models.generate_content(
+                model=self._model_name,
+                contents=[
+                    types.Content(
+                        role="user",
+                        parts=[
+                            types.Part.from_uri(file_uri=video_file.uri, mime_type=mime_type),
+                            types.Part.from_text(text=SEMANTIC_GRAPH_PROMPT),
+                        ],
+                    )
+                ],
+                config=types.GenerateContentConfig(
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                ),
+            )
+            
+            # Parse response
+            response_text = self._extract_response_text(response)
+            graph = self._parse_semantic_graph(response_text)
+            
+            logger.info(f"Extracted semantic graph: {len(graph.nodes)} nodes, {len(graph.edges)} edges")
+            
+            # Cleanup
+            try:
+                self._client.files.delete(name=video_file.name)
+            except Exception:
+                pass
+            
+            return graph
+            
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+    
+    def _parse_semantic_graph(self, response_text: str) -> SemanticGraph:
+        """Parse LLM response into SemanticGraph model."""
+        try:
+            # Clean response
+            text = response_text.strip()
+            if text.startswith("```json"):
+                text = text[7:]
+            if text.startswith("```"):
+                text = text[3:]
+            if text.endswith("```"):
+                text = text[:-3]
+            
+            data = json.loads(text)
+            
+            # Handle list response
+            if isinstance(data, list) and data:
+                data = data[0]
+            
+            # Parse nodes
+            nodes = []
+            for node_data in data.get("nodes", []):
+                node = self._parse_unified_node(node_data)
+                if node:
+                    nodes.append(node)
+            
+            # Parse edges
+            edges = []
+            for edge_data in data.get("edges", []):
+                try:
+                    edge = GraphEdge(
+                        source=edge_data.get("source", ""),
+                        target=edge_data.get("target", ""),
+                        relation=edge_data.get("relation", "APPEARS_WITH"),
+                        weight=edge_data.get("weight", 1.0),
+                        description=edge_data.get("description"),
+                        timestamp=edge_data.get("timestamp"),
+                    )
+                    edges.append(edge)
+                except Exception as e:
+                    logger.warning(f"Failed to parse edge: {e}")
+            
+            return SemanticGraph(
+                nodes=nodes,
+                edges=edges,
+                scene_type=data.get("scene_type"),
+                visual_style=data.get("visual_style"),
+                dominant_colors=data.get("dominant_colors", []),
+                mood=data.get("mood"),
+            )
+            
+        except json.JSONDecodeError as e:
+            logger.error(f"Failed to parse semantic graph JSON: {e}")
+            return SemanticGraph()
+        except Exception as e:
+            logger.error(f"Failed to create SemanticGraph: {e}")
+            return SemanticGraph()
+    
+    def _parse_unified_node(self, node_data: dict) -> Optional[UnifiedNode]:
+        """Parse a single unified node from response data."""
+        try:
+            node_type = node_data.get("type", "OBJECT")
+            
+            # Parse type-specific attributes
+            speaker_attrs = None
+            object_attrs = None
+            location_attrs = None
+            text_attrs = None
+            hook_attrs = None
+            cta_attrs = None
+            ui_attrs = None
+            brand_attrs = None
+            emotion_attrs = None
+            
+            if node_type == "SPEAKER" and node_data.get("speaker_attrs"):
+                speaker_attrs = SpeakerAttributes(**node_data["speaker_attrs"])
+            elif node_type == "OBJECT" and node_data.get("object_attrs"):
+                object_attrs = ObjectAttributes(**node_data["object_attrs"])
+            elif node_type == "LOCATION" and node_data.get("location_attrs"):
+                location_attrs = LocationAttributes(**node_data["location_attrs"])
+            elif node_type == "TEXT" and node_data.get("text_attrs"):
+                text_attrs = TextAttributes(**node_data["text_attrs"])
+            elif node_type == "HOOK" and node_data.get("hook_attrs"):
+                hook_attrs = HookAttributes(**node_data["hook_attrs"])
+            elif node_type == "CTA" and node_data.get("cta_attrs"):
+                cta_attrs = CTAAttributes(**node_data["cta_attrs"])
+            elif node_type == "UI_ELEMENT" and node_data.get("ui_attrs"):
+                ui_attrs = UIElementAttributes(**node_data["ui_attrs"])
+            elif node_type == "BRAND" and node_data.get("brand_attrs"):
+                brand_attrs = BrandAttributes(**node_data["brand_attrs"])
+            elif node_type == "EMOTION" and node_data.get("emotion_attrs"):
+                emotion_attrs = EmotionAttributes(**node_data["emotion_attrs"])
+            
+            return UnifiedNode(
+                id=node_data.get("id", f"node_{len(node_data)}"),
+                type=node_type,
+                label=node_data.get("label", "Unknown"),
+                description=node_data.get("description"),
+                timestamp_start=node_data.get("timestamp_start"),
+                timestamp_end=node_data.get("timestamp_end"),
+                confidence=node_data.get("confidence", 0.9),
+                speaker_attrs=speaker_attrs,
+                object_attrs=object_attrs,
+                location_attrs=location_attrs,
+                text_attrs=text_attrs,
+                hook_attrs=hook_attrs,
+                cta_attrs=cta_attrs,
+                ui_attrs=ui_attrs,
+                brand_attrs=brand_attrs,
+                emotion_attrs=emotion_attrs,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to parse node: {e}, data: {node_data}")
+            return None
+    
+    # =========================================================================
+    # FRAME EXTRACTION FOR ASSETS
+    # =========================================================================
+    
+    def extract_frames_for_graph(
+        self,
+        video_data: bytes,
+        graph: SemanticGraph,
+        max_dimension: int = 512,
+        quality: int = 80,
+    ) -> Dict[str, str]:
+        """
+        Extract frames for each node in the semantic graph based on timestamp_start.
+        
+        This is called AFTER LLM analysis to link actual video frames to nodes.
+        
+        Args:
+            video_data: Raw video bytes
+            graph: SemanticGraph with nodes that have timestamp_start
+            max_dimension: Max frame dimension (smaller = less storage)
+            quality: JPEG quality
+            
+        Returns:
+            Dict mapping node_id -> base64-encoded frame
+        """
+        video_processor = get_video_processor()
+        
+        # Collect nodes with timestamps
+        nodes_with_timestamps = []
+        for node in graph.nodes:
+            if node.timestamp_start is not None:
+                nodes_with_timestamps.append({
+                    'id': node.id,
+                    'timestamp_start': node.timestamp_start,
+                })
+        
+        if not nodes_with_timestamps:
+            logger.info("No nodes with timestamp_start found, skipping frame extraction")
+            return {}
+        
+        # Extract frames using unified method
+        asset_frames = video_processor.extract_asset_frames(
+            video_data,
+            nodes_with_timestamps,
+            max_dimension=max_dimension,
+            quality=quality,
+        )
+        
+        # Map node_id -> base64 frame
+        node_frames = {af.asset_id: af.frame_base64 for af in asset_frames}
+        
+        logger.info(f"Extracted frames for {len(node_frames)}/{len(graph.nodes)} nodes")
+        return node_frames
+    
+    async def extract_semantic_graph_with_frames(
+        self,
+        video_data: bytes,
+        mime_type: str = "video/mp4",
+        max_frame_dimension: int = 512,
+    ) -> Tuple[SemanticGraph, Dict[str, str]]:
+        """
+        Extract semantic graph AND link frames to nodes.
+        
+        This is the recommended method for full extraction with frame linking.
+        
+        Args:
+            video_data: Raw video bytes
+            mime_type: Video MIME type
+            max_frame_dimension: Max dimension for extracted frames
+            
+        Returns:
+            Tuple of (SemanticGraph, Dict[node_id -> frame_base64])
+        """
+        # First, extract the semantic graph
+        graph = await self.extract_semantic_graph(video_data, mime_type)
+        
+        # Then, extract frames for each node based on their timestamps
+        node_frames = self.extract_frames_for_graph(
+            video_data,
+            graph,
+            max_dimension=max_frame_dimension,
+        )
+        
+        return graph, node_frames
 
 
 # Singleton instance

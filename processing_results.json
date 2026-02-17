@@ -1,56 +1,71 @@
 {
-  "timestamp": "2026-01-14 11:51:09",
-  "input_dir": "creatives",
-  "competitor_name": "Facebook Ads",
-  "total_found": 255,
-  "processed": 3,
+  "timestamp": "2026-01-26 10:52:39",
+  "input_dir": "test creatvives",
+  "competitor_name": "Local Creatives",
+  "total_found": 4,
+  "processed": 4,
   "failed": 0,
   "skipped": 0,
-  "elapsed_seconds": 294.1038930416107,
+  "elapsed_seconds": 212.5432801246643,
   "results": [
     {
-      "creative_id": "1016315194050518",
-      "name": "1016315194050518",
+      "creative_id": "a90bee1bec5c9f625adb20d0522dfbf9a9a91ec8",
+      "name": "a90bee1bec5c9f625adb20d0522dfbf9a9a91ec8",
       "type": "video",
-      "file_path": "creatives/1016315194050518.mp4",
-      "scene_nodes": 9,
-      "text_nodes": 7,
+      "file_path": "test creatvives/a90bee1bec5c9f625adb20d0522dfbf9a9a91ec8.mp4",
+      "scene_nodes": 8,
+      "text_nodes": 0,
       "success": true,
       "extracted": {
-        "hooks": 1,
+        "hooks": 2,
+        "speakers": 1,
+        "objects": 4,
+        "ctas": 1
+      }
+    },
+    {
+      "creative_id": "ab959469f8e639b99c64182b31b1f273436079d2",
+      "name": "ab959469f8e639b99c64182b31b1f273436079d2",
+      "type": "video",
+      "file_path": "test creatvives/ab959469f8e639b99c64182b31b1f273436079d2.mp4",
+      "scene_nodes": 8,
+      "text_nodes": 0,
+      "success": true,
+      "extracted": {
+        "hooks": 2,
         "speakers": 1,
         "objects": 3,
         "ctas": 1
       }
     },
     {
-      "creative_id": "1028870152749436",
-      "name": "1028870152749436",
+      "creative_id": "e66253b00e20e1a402e111d8c644efb95b3791d4",
+      "name": "e66253b00e20e1a402e111d8c644efb95b3791d4",
       "type": "video",
-      "file_path": "creatives/1028870152749436.mp4",
-      "scene_nodes": 10,
-      "text_nodes": 8,
+      "file_path": "test creatvives/e66253b00e20e1a402e111d8c644efb95b3791d4.mp4",
+      "scene_nodes": 7,
+      "text_nodes": 0,
       "success": true,
       "extracted": {
-        "hooks": 1,
-        "speakers": 3,
-        "objects": 4,
+        "hooks": 2,
+        "speakers": 1,
+        "objects": 3,
         "ctas": 1
       }
     },
     {
-      "creative_id": "1041754194758706",
-      "name": "1041754194758706",
+      "creative_id": "e7ca45605e5d4c8a1e42ce8b614bd93eef844392",
+      "name": "e7ca45605e5d4c8a1e42ce8b614bd93eef844392",
       "type": "video",
-      "file_path": "creatives/1041754194758706.mp4",
-      "scene_nodes": 10,
-      "text_nodes": 11,
+      "file_path": "test creatvives/e7ca45605e5d4c8a1e42ce8b614bd93eef844392.mp4",
+      "scene_nodes": 7,
+      "text_nodes": 0,
       "success": true,
       "extracted": {
-        "hooks": 1,
+        "hooks": 2,
         "speakers": 1,
-        "objects": 4,
-        "ctas": 0
+        "objects": 3,
+        "ctas": 1
       }
     }
   ]

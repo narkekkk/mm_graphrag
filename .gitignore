@@ -81,3 +81,16 @@ celerybeat.pid
 
 # Jupyter
 .ipynb_checkpoints
+
+# Scrapers (Node.js)
+scrapers/node_modules/
+scrapers/output/
+scrapers/output-*/
+scrapers/.env
+scrapers/dist/
+scrapers/coverage/
+scrapers/creatives/
+scrapers/*.log
+
+# Scraped creatives output
+scraped_creatives/

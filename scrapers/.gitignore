@@ -1,0 +1,17 @@
+node_modules
+dist
+.env
+output
+coverage
+.DS_Store
+*.log
+*.tmp
+node-v20.17.0-darwin-arm64/
+creatives/
+cache/
+storage/
+*.mp4
+debug-*.png
+.next/
+web/.next/
+web/node_modules/

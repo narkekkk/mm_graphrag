@@ -1,0 +1,73 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Advertiser {
+  id           String  @id @default(cuid())
+  externalId   String? @unique
+  name         String  @unique
+  ads          Ad[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Region {
+  id        String    @id @default(cuid())
+  code      String    @unique
+  adRegions AdRegion[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+enum Platform {
+  TIKTOK
+  FACEBOOK
+}
+
+model Ad {
+  id              String    @id @default(cuid())
+  platform        Platform  @default(TIKTOK)
+  adId            String
+  adHash          String    @unique
+  advertiserName  String
+  advertiserId    String?
+  headline        String?
+  description     String?
+  callToAction    String?
+  profileImageUrl String?
+  landingPageUrl  String?
+  pageUrl         String?
+  impressionsMin  Int?
+  impressionsMax  Int?
+  impressionsLabel String?
+  startDate       DateTime?
+  endDate         DateTime?
+  lastSeen        DateTime?
+  quickSearch     Boolean   @default(true)
+  stats           Json?
+  targeting       Json?
+  assets          Json?
+  scrapedAt       DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  advertiser      Advertiser? @relation(fields: [advertiserRefId], references: [id])
+  advertiserRefId String?
+  adRegions       AdRegion[]
+
+  @@index([adId])
+}
+
+model AdRegion {
+  ad       Ad     @relation(fields: [adId], references: [id])
+  adId     String
+  region   Region @relation(fields: [regionId], references: [id])
+  regionId String
+  assignedAt DateTime @default(now())
+
+  @@id([adId, regionId])
+}

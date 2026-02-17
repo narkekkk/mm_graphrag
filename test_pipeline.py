@@ -14,11 +14,16 @@ Usage:
     python3 test_pipeline.py query mm_graph_rag "How do visuals support CTAs?"
 """
 
+import os
 import asyncio
 import sys
 import json
 from pathlib import Path
 from uuid import uuid4
+
+# Load API key from .env before importing modules that use it
+from dotenv import load_dotenv
+load_dotenv(override=True)
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))

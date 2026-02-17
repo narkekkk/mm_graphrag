@@ -1,9 +1,15 @@
-"""Embedding service using gemini-embedding-001."""
+"""Embedding service using OpenAI text-embedding-3-large.
+
+This model provides:
+- 3072 dimensions (configurable via dimensions parameter)
+- Superior performance for retrieval tasks
+- Supports up to 8191 tokens per input
+"""
 
 from typing import List, Optional
 from uuid import uuid4
 
-import google.generativeai as genai
+from openai import OpenAI
 from tenacity import retry, stop_after_attempt, wait_exponential
 import structlog
 
@@ -13,16 +19,23 @@ from src.db.qdrant import get_qdrant_client
 settings = get_settings()
 logger = structlog.get_logger()
 
-# Configure Gemini
-genai.configure(api_key=settings.google_api_key)
-
 
 class EmbeddingService:
-    """Service for generating and storing embeddings."""
+    """
+    Service for generating and storing embeddings.
     
-    def __init__(self):
-        self._model_name = settings.embedding_model
+    Uses OpenAI text-embedding-3-large which provides:
+    - Input: Text (up to 8191 tokens)
+    - Output: 3072 dimensions (or less via dimensions parameter)
+    - Excellent retrieval performance
+    """
+    
+    def __init__(self, output_dimensionality: Optional[int] = None):
+        self._client = OpenAI(api_key=settings.openai_api_key)
+        self._model_name = settings.embedding_model  # "text-embedding-3-large"
         self._qdrant = get_qdrant_client()
+        # Use configured dimension or model default (3072)
+        self._output_dimensionality = output_dimensionality or settings.embedding_dimension
     
     @retry(
         stop=stop_after_attempt(3),
@@ -42,12 +55,12 @@ class EmbeddingService:
             raise ValueError("Cannot generate embedding for empty text")
         
         try:
-            result = genai.embed_content(
-                model=f"models/{self._model_name}",
-                content=text,
-                task_type="retrieval_document",
+            response = self._client.embeddings.create(
+                model=self._model_name,
+                input=text,
+                dimensions=self._output_dimensionality,
             )
-            return result['embedding']
+            return response.data[0].embedding
             
         except Exception as e:
             logger.error(f"Failed to generate embedding: {e}")
@@ -64,6 +77,8 @@ class EmbeddingService:
         """
         Generate embeddings for multiple texts.
         
+        OpenAI supports batch embedding - more efficient than individual calls.
+        
         Args:
             texts: List of texts to embed
             
@@ -79,17 +94,16 @@ class EmbeddingService:
             return []
         
         try:
-            # Gemini supports batch embedding
-            results = []
-            for text in valid_texts:
-                result = genai.embed_content(
-                    model=f"models/{self._model_name}",
-                    content=text,
-                    task_type="retrieval_document",
-                )
-                results.append(result['embedding'])
+            # OpenAI supports batch embedding
+            response = self._client.embeddings.create(
+                model=self._model_name,
+                input=valid_texts,
+                dimensions=self._output_dimensionality,
+            )
             
-            return results
+            # Extract embeddings in order
+            embeddings = [item.embedding for item in response.data]
+            return embeddings
             
         except Exception as e:
             logger.error(f"Failed to generate batch embeddings: {e}")
@@ -103,7 +117,7 @@ class EmbeddingService:
         """
         Generate embedding for a search query.
         
-        Uses task_type="retrieval_query" for better search results.
+        Note: text-embedding-3-large uses same embedding for docs and queries.
         
         Args:
             query: Search query text
@@ -115,12 +129,12 @@ class EmbeddingService:
             raise ValueError("Cannot generate embedding for empty query")
         
         try:
-            result = genai.embed_content(
-                model=f"models/{self._model_name}",
-                content=query,
-                task_type="retrieval_query",
+            response = self._client.embeddings.create(
+                model=self._model_name,
+                input=query,
+                dimensions=self._output_dimensionality,
             )
-            return result['embedding']
+            return response.data[0].embedding
             
         except Exception as e:
             logger.error(f"Failed to generate query embedding: {e}")
@@ -225,6 +239,122 @@ class EmbeddingService:
         await self._qdrant.upsert_vectors_batch(points)
         
         logger.info(f"Stored {len(points)} embeddings in batch")
+        return point_ids
+    
+    async def embed_scene_node(
+        self,
+        node_id: str,
+        creative_id: str,
+        node_type: str,
+        label: str,
+        visual_features: str = "",
+        metadata: Optional[dict] = None,
+    ) -> str:
+        """
+        Generate embedding for a scene node and store in Qdrant.
+        
+        Args:
+            node_id: The scene node ID
+            creative_id: The parent creative ID
+            node_type: Type of scene node (person, object, background, etc.)
+            label: Descriptive label for the node
+            visual_features: Visual feature description
+            metadata: Additional metadata to store
+            
+        Returns:
+            The point ID in Qdrant
+        """
+        # Build text representation for embedding
+        description = f"{node_type}: {label}"
+        if visual_features:
+            description += f" ({visual_features})"
+        
+        # Generate embedding
+        embedding = await self.generate_embedding(description)
+        
+        # Prepare payload
+        payload = {
+            "asset_id": node_id,
+            "creative_id": creative_id,
+            "asset_type": "scene_node",
+            "node_type": node_type,
+            "label": label,
+            "visual_features": visual_features,
+            "description": description,
+            "normalized_tags": [],
+        }
+        
+        if metadata:
+            payload.update(metadata)
+        
+        # Store in Qdrant
+        point_id = str(uuid4())
+        await self._qdrant.upsert_vector(
+            point_id=point_id,
+            vector=embedding,
+            payload=payload,
+        )
+        
+        logger.debug(f"Stored embedding for scene node {node_id} with point_id {point_id}")
+        return point_id
+    
+    async def embed_scene_nodes_batch(
+        self,
+        nodes: List[dict],
+    ) -> List[str]:
+        """
+        Generate embeddings and store multiple scene nodes.
+        
+        Args:
+            nodes: List of node dicts with keys:
+                - node_id, creative_id, node_type, label, visual_features
+                
+        Returns:
+            List of point IDs in Qdrant
+        """
+        if not nodes:
+            return []
+        
+        # Build descriptions
+        descriptions = []
+        for node in nodes:
+            desc = f"{node.get('node_type', 'unknown')}: {node.get('label', '')}"
+            if node.get('visual_features'):
+                desc += f" ({node['visual_features']})"
+            descriptions.append(desc)
+        
+        # Generate embeddings
+        embeddings = await self.generate_embeddings_batch(descriptions)
+        
+        # Prepare points for batch upsert
+        points = []
+        point_ids = []
+        
+        for node, embedding, description in zip(nodes, embeddings, descriptions):
+            point_id = str(uuid4())
+            point_ids.append(point_id)
+            
+            payload = {
+                "asset_id": node.get("node_id", ""),
+                "creative_id": node.get("creative_id", ""),
+                "asset_type": "scene_node",
+                "node_type": node.get("node_type", "unknown"),
+                "label": node.get("label", ""),
+                "visual_features": node.get("visual_features", ""),
+                "description": description,
+                "normalized_tags": [],
+            }
+            
+            points.append({
+                "id": point_id,
+                "vector": embedding,
+                "payload": payload,
+            })
+        
+        # Batch upsert
+        await self._qdrant.upsert_vectors_batch(points)
+        
+        logger.info(f"Stored {len(points)} scene node embeddings in batch")
         return point_ids
     
     async def search_similar(
@@ -340,4 +470,3 @@ def get_embedding_service() -> EmbeddingService:
     if _embedding_service is None:
         _embedding_service = EmbeddingService()
     return _embedding_service
-

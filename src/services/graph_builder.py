@@ -125,7 +125,7 @@ class GraphBuilder:
             )
             stats["hooks"] += 1
         
-        # Create speaker nodes
+        # Create speaker nodes with all visual attributes
         for speaker in extracted.speakers:
             speaker_id = str(uuid4())
             speaker_ids.append(speaker_id)
@@ -138,10 +138,22 @@ class GraphBuilder:
                 age_range=speaker.age_range,
                 role=speaker.role,
                 confidence=speaker.confidence,
+                # Extended visual attributes
+                perceived_ethnicity=getattr(speaker, 'perceived_ethnicity', None),
+                skin_tone=getattr(speaker, 'skin_tone', None),
+                body_type=getattr(speaker, 'body_type', None),
+                hair_color=getattr(speaker, 'hair_color', None),
+                hair_style=getattr(speaker, 'hair_style', None),
+                clothing_style=getattr(speaker, 'clothing_style', None),
+                clothing_type=getattr(speaker, 'clothing_type', None),
+                clothing_color=getattr(speaker, 'clothing_color', None),
+                clothing_description=getattr(speaker, 'clothing_description', None),
+                accessories=getattr(speaker, 'accessories', None),
+                expression_detail=getattr(speaker, 'expression_detail', None),
             )
             stats["speakers"] += 1
         
-        # Create object nodes
+        # Create object nodes with all visual attributes
         for obj in extracted.objects:
             object_id = str(uuid4())
             object_ids.append(object_id)
@@ -153,6 +165,16 @@ class GraphBuilder:
                 object_type=obj.object_type,
                 brand=obj.brand,
                 confidence=obj.confidence,
+                # Extended visual attributes
+                color=getattr(obj, 'color', None),
+                secondary_color=getattr(obj, 'secondary_color', None),
+                material=getattr(obj, 'material', None),
+                size=getattr(obj, 'size', None),
+                condition=getattr(obj, 'condition', None),
+                prominence=getattr(obj, 'prominence', None),
+                position=getattr(obj, 'position', None),
+                interacted_by=getattr(obj, 'interacted_by', None),
+                interaction_type=getattr(obj, 'interaction_type', None),
             )
             stats["objects"] += 1
         
@@ -200,7 +222,7 @@ class GraphBuilder:
             )
             stats["scenarios"] += 1
         
-        # Create context nodes
+        # Create context nodes with all visual attributes
         for context in extracted.contexts:
             context_id = str(uuid4())
             
@@ -212,6 +234,16 @@ class GraphBuilder:
                 mood=context.mood,
                 lighting=context.lighting,
                 confidence=context.confidence,
+                # Extended attributes
+                color_scheme=getattr(context, 'color_scheme', None),
+                indoor_outdoor=getattr(context, 'indoor_outdoor', None),
+                time_of_day=getattr(context, 'time_of_day', None),
+                weather=getattr(context, 'weather', None),
+                season=getattr(context, 'season', None),
+                room_type=getattr(context, 'room_type', None),
+                decor_style=getattr(context, 'decor_style', None),
+                camera_angle=getattr(context, 'camera_angle', None),
+                shot_type=getattr(context, 'shot_type', None),
             )
             stats["contexts"] += 1
         

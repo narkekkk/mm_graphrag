@@ -1,8 +1,12 @@
 """
-Cross-Modal Entity Linking using Spectral Clustering.
+Cross-Modal Entity Linking (CMEL) using Spectral Clustering.
 
-Replaces pure LLM-based linking with embedding-based spectral clustering
-for more efficient and accurate visual-text entity alignment.
+Enhanced implementation based on MMGraphRAG paper:
+- Weighted adjacency matrix with LLM-assessed relation weights
+- Laplacian eigen-decomposition with DBSCAN clustering
+- Two-stage linking: candidate generation + LLM alignment
+- Entity enhancement for non-aligned visual entities
+- Global entity construction and fusion
 """
 
 from dataclasses import dataclass, field
@@ -10,8 +14,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import json
 
 import numpy as np
-from sklearn.cluster import SpectralClustering
+from sklearn.cluster import DBSCAN
 from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.preprocessing import normalize
 import google.generativeai as genai
 from tenacity import retry, stop_after_attempt, wait_exponential
 import structlog
@@ -19,6 +24,12 @@ import structlog
 from src.core.config import get_settings
 from src.db.neo4j import get_neo4j_client, Neo4jClient
 from src.services.embedder import get_embedding_service, EmbeddingService
+from src.models.semantic_graph import (
+    GlobalEntity,
+    CMELResult,
+    GraphEdge,
+    RelationType,
+)
 
 settings = get_settings()
 logger = structlog.get_logger()
@@ -26,6 +37,10 @@ logger = structlog.get_logger()
 # Configure Gemini
 genai.configure(api_key=settings.google_api_key)
 
+
+# ============================================================================
+# Data Classes
+# ============================================================================
 
 @dataclass
 class SceneNode:
@@ -70,6 +85,77 @@ class CrossModalLink:
     cluster_id: Optional[int] = None
 
 
+# ============================================================================
+# Prompts
+# ============================================================================
+
+RELATION_WEIGHT_PROMPT = """Rate the importance of these relationship types for cross-modal entity linking between visual and text elements in advertising creatives.
+
+Score each relationship type from 0.0 to 1.0, where:
+- 1.0 = Very strong semantic connection (entities are tightly related)
+- 0.5 = Moderate connection (entities may be related)
+- 0.0 = Weak connection (entities rarely related)
+
+Relationship types to rate:
+{relation_types}
+
+Return ONLY valid JSON in this format:
+{{"HOLDS": 0.9, "LOCATED_IN": 0.7, "USES": 0.85, ...}}
+"""
+
+ENTITY_ALIGNMENT_PROMPT = """You are an expert system for cross-modal entity linking in advertising creatives.
+
+## Visual Entity:
+- Name: {img_entity_name}
+- Type: {img_entity_type}
+- Description: {img_entity_description}
+- Visual Features: {img_entity_features}
+
+## Context:
+{chunk_text}
+
+## Candidate Text Entities:
+{candidate_entities_json}
+
+## Task:
+Determine which candidate text entity best matches the visual entity based on:
+1. Semantic matching: Do the names/descriptions refer to the same concept?
+2. Contextual relevance: Does the context support this alignment?
+3. Type compatibility: Are the entity types compatible?
+
+## Output:
+If a match is found, return ONLY the entity_name of the best matching candidate.
+If no candidate meets the matching criteria (low similarity or poor contextual fit), return ONLY "no match".
+
+Do not include explanations or additional text.
+"""
+
+ENTITY_ENHANCEMENT_PROMPT = """Enhance the description of this visual entity using context and related text entities.
+
+## Image Entity:
+- Name: {entity_name}
+- Type: {entity_type}
+- Current Description: {description}
+
+## Context Text:
+{chunk_text}
+
+## Related Text Entities (for context, not to merge):
+{related_entities}
+
+## Task:
+Enrich and expand the entity description by integrating relevant details from the context.
+Keep entity_type unchanged, but modify entity_name and description to be more informative.
+
+Return ONLY valid JSON:
+{{
+  "entity_name": "Enhanced name (may include context)",
+  "entity_type": "{entity_type}",
+  "description": "Expanded description with context details",
+  "original_name": "{entity_name}"
+}}
+"""
+
 LLM_VALIDATION_PROMPT = """Validate and refine this cross-modal link between visual and text elements in an advertising creative.
 
 ## Visual Element:
@@ -98,18 +184,55 @@ Analyze if this visual-text pairing is meaningful for advertising analysis. Retu
 
 Only return valid JSON."""
 
+GLOBAL_ENTITY_EXTRACTION_PROMPT = """Analyze this scene and create a global entity description.
+
+## Local Entities Found:
+{local_entities}
+
+## Scene Metadata:
+{scene_metadata}
+
+## Task:
+Create a global entity that describes the entire scene holistically:
+1. Overall scene description (what's happening)
+2. Main subject/focus
+3. Scene type (indoor/outdoor/studio/mixed)
+4. Dominant visual elements
+5. Overall mood/atmosphere
+6. Visual style
+
+Return ONLY valid JSON:
+{{
+  "scene_description": "Comprehensive scene description",
+  "main_subject": "Primary focus of the scene",
+  "scene_type": "indoor|outdoor|studio|mixed",
+  "dominant_elements": ["element1", "element2"],
+  "mood": "Overall mood",
+  "visual_style": "minimalist|vibrant|professional|casual",
+  "color_palette": ["color1", "color2"]
+}}
+"""
+
+
+# ============================================================================
+# CrossModalLinker Class
+# ============================================================================
 
 class CrossModalLinker:
     """
-    Cross-modal entity linking using spectral clustering.
+    Enhanced Cross-Modal Entity Linking using spectral clustering.
 
-    Key features:
-    - Generates embeddings for both visual and text nodes
-    - Builds cross-modal similarity matrix
-    - Uses spectral clustering to group related entities
-    - Extracts cross-modal links from clusters
-    - Optional LLM validation for low-confidence links
+    Key features (based on MMGraphRAG paper):
+    - Weighted adjacency matrix with LLM-assessed relation importance
+    - Laplacian eigen-decomposition for spectral embedding
+    - DBSCAN clustering in eigenvector space
+    - Two-stage process: candidate generation + LLM alignment
+    - Entity enhancement for unaligned visual entities
+    - Global entity construction
     """
+
+    # Cached relation weights (computed once per session)
+    _relation_weights_cache: Optional[Dict[str, float]] = None
 
     def __init__(
         self,
@@ -117,12 +240,18 @@ class CrossModalLinker:
         embedding_service: Optional[EmbeddingService] = None,
         confidence_threshold: float = 0.6,
         use_llm_validation: bool = True,
+        use_enhanced_cmel: bool = True,
     ):
         self._neo4j = neo4j_client or get_neo4j_client()
         self._embedder = embedding_service or get_embedding_service()
         self._model = genai.GenerativeModel(settings.normalizer_model)
         self._confidence_threshold = confidence_threshold
         self._use_llm_validation = use_llm_validation
+        self._use_enhanced_cmel = use_enhanced_cmel
+
+    # ========================================================================
+    # Embedding Methods
+    # ========================================================================
 
     async def embed_scene_nodes(
         self,
@@ -210,20 +339,79 @@ class CrossModalLinker:
 
         return text_nodes
 
-    def build_similarity_matrix(
+    # ========================================================================
+    # Weighted Adjacency Matrix (Enhanced)
+    # ========================================================================
+
+    async def _get_relation_weights(
+        self,
+        relation_types: Optional[List[str]] = None,
+    ) -> Dict[str, float]:
+        """
+        Get LLM-assessed importance weights for relation types.
+        
+        Cached for reuse across multiple calls.
+        """
+        if CrossModalLinker._relation_weights_cache is not None:
+            return CrossModalLinker._relation_weights_cache
+
+        # Default relation types from our schema
+        if relation_types is None:
+            relation_types = [
+                "LOCATED_IN", "NEXT_TO", "IN_FRONT_OF", "ABOVE", "BELOW",
+                "HOLDS", "USES", "POINTS_TO", "LOOKS_AT", "WEARS",
+                "SPEAKS_ABOUT", "DEMONSTRATES", "PROMOTES", "EVOKES", "LEADS_TO",
+                "APPEARS_BEFORE", "APPEARS_AFTER", "APPEARS_WITH",
+                "BELONGS_TO_BRAND", "SHOWS_LOGO",
+            ]
+
+        prompt = RELATION_WEIGHT_PROMPT.format(
+            relation_types="\n".join(f"- {rt}" for rt in relation_types)
+        )
+
+        try:
+            response = self._model.generate_content(
+                prompt,
+                generation_config=genai.GenerationConfig(
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                ),
+            )
+            weights = json.loads(response.text.strip())
+            CrossModalLinker._relation_weights_cache = weights
+            logger.info(f"Loaded relation weights from LLM: {len(weights)} types")
+            return weights
+
+        except Exception as e:
+            logger.warning(f"Failed to get relation weights from LLM: {e}")
+            # Return default weights
+            default_weights = {rt: 0.7 for rt in relation_types}
+            # Boost known important relations
+            default_weights.update({
+                "HOLDS": 0.95, "USES": 0.9, "DEMONSTRATES": 0.9,
+                "PROMOTES": 0.85, "BELONGS_TO_BRAND": 0.85,
+                "SPEAKS_ABOUT": 0.8, "EVOKES": 0.8,
+            })
+            CrossModalLinker._relation_weights_cache = default_weights
+            return default_weights
+
+    async def build_weighted_adjacency(
         self,
         scene_nodes: List[SceneNode],
         text_nodes: List[TextNode],
+        existing_relations: Optional[List[GraphEdge]] = None,
     ) -> np.ndarray:
         """
-        Build cross-modal similarity matrix.
+        Build weighted adjacency matrix per paper formula:
+        A_pq = sim(v_p, v_q) * weight(r_pq)
 
         Args:
             scene_nodes: List of SceneNode with embeddings
             text_nodes: List of TextNode with embeddings
+            existing_relations: Optional list of existing graph edges
 
         Returns:
-            Similarity matrix of shape (n_scene + n_text, n_scene + n_text)
+            Weighted adjacency matrix
         """
         n_scene = len(scene_nodes)
         n_text = len(text_nodes)
@@ -242,97 +430,138 @@ class CrossModalLinker:
             for n in text_nodes
         ])
 
-        # Build combined similarity matrix
-        all_embeddings = np.vstack([scene_embeddings, text_embeddings]) if n_scene > 0 and n_text > 0 else (
-            scene_embeddings if n_scene > 0 else text_embeddings
-        )
+        # Build combined embedding matrix
+        if n_scene > 0 and n_text > 0:
+            all_embeddings = np.vstack([scene_embeddings, text_embeddings])
+        elif n_scene > 0:
+            all_embeddings = scene_embeddings
+        else:
+            all_embeddings = text_embeddings
 
-        # Compute cosine similarity
-        similarity = cosine_similarity(all_embeddings)
+        # Step 1: Compute cosine similarity (base adjacency)
+        adjacency = cosine_similarity(all_embeddings)
 
-        # Ensure symmetry and handle numerical issues
-        similarity = (similarity + similarity.T) / 2
-        np.fill_diagonal(similarity, 1.0)
+        # Ensure non-negative and symmetric
+        adjacency = np.clip(adjacency, 0, 1)
+        adjacency = (adjacency + adjacency.T) / 2
+        np.fill_diagonal(adjacency, 1.0)
 
-        logger.info(f"Built similarity matrix of shape {similarity.shape}")
-        return similarity
+        # Step 2: Apply relation weights if edges provided
+        if existing_relations:
+            relation_weights = await self._get_relation_weights()
+            
+            # Build ID to index mapping
+            id_to_idx = {}
+            for i, node in enumerate(scene_nodes):
+                id_to_idx[node.id] = i
+            for i, node in enumerate(text_nodes):
+                id_to_idx[node.id] = n_scene + i
 
-    def cluster_entities(
+            # Apply weights to adjacency
+            for edge in existing_relations:
+                src_idx = id_to_idx.get(edge.source)
+                tgt_idx = id_to_idx.get(edge.target)
+                
+                if src_idx is not None and tgt_idx is not None:
+                    weight = relation_weights.get(edge.relation, 1.0)
+                    # Multiply similarity by relation weight
+                    adjacency[src_idx, tgt_idx] *= weight
+                    adjacency[tgt_idx, src_idx] *= weight  # Symmetric
+
+        logger.info(f"Built weighted adjacency matrix of shape {adjacency.shape}")
+        return adjacency
+
+    # ========================================================================
+    # Laplacian Spectral Clustering (Enhanced)
+    # ========================================================================
+
+    def spectral_cluster_laplacian(
         self,
-        scene_nodes: List[SceneNode],
-        text_nodes: List[TextNode],
-        similarity_matrix: np.ndarray,
-        n_clusters: Optional[int] = None,
-    ) -> List[Cluster]:
+        adjacency: np.ndarray,
+        n_eigenvectors: Optional[int] = None,
+        dbscan_eps: float = 0.3,
+        dbscan_min_samples: int = 2,
+    ) -> np.ndarray:
         """
-        Apply spectral clustering to group related visual and text entities.
+        Spectral clustering using Laplacian eigen-decomposition + DBSCAN.
+        
+        Per MMGraphRAG paper:
+        1. Construct normalized Laplacian
+        2. Compute smallest m eigenvectors
+        3. Row-normalize eigenvector matrix
+        4. Apply DBSCAN in eigenvector space
 
         Args:
-            scene_nodes: List of SceneNode
-            text_nodes: List of TextNode
-            similarity_matrix: Pre-computed similarity matrix
-            n_clusters: Number of clusters (auto-determined if None)
+            adjacency: Weighted adjacency matrix
+            n_eigenvectors: Number of eigenvectors (auto-determined if None)
+            dbscan_eps: DBSCAN epsilon parameter
+            dbscan_min_samples: DBSCAN min_samples parameter
 
         Returns:
-            List of Cluster objects
+            Cluster labels for each node
         """
-        n_total = len(scene_nodes) + len(text_nodes)
+        n = adjacency.shape[0]
+        
+        if n < 2:
+            return np.zeros(n, dtype=int)
 
-        if n_total < 2:
-            logger.warning("Not enough nodes for clustering")
-            return []
+        # Auto-determine number of eigenvectors
+        if n_eigenvectors is None:
+            # Heuristic: sqrt(n) bounded by reasonable range
+            n_eigenvectors = max(2, min(10, int(np.sqrt(n))))
 
-        # Auto-determine n_clusters if not provided
-        if n_clusters is None:
-            # Heuristic: sqrt(n_total) bounded by reasonable range
-            n_clusters = max(2, min(10, int(np.sqrt(n_total))))
-
-        # Ensure n_clusters doesn't exceed n_samples
-        n_clusters = min(n_clusters, n_total)
-
-        logger.info(f"Clustering {n_total} entities into {n_clusters} clusters")
+        n_eigenvectors = min(n_eigenvectors, n - 1)
 
         try:
-            # Convert similarity to affinity matrix
-            # Add small positive value to avoid numerical issues
-            affinity = np.clip(similarity_matrix, 0, 1) + 0.01
+            # Step 1: Degree matrix
+            degrees = adjacency.sum(axis=1)
+            D = np.diag(degrees)
 
-            # Apply spectral clustering
-            clustering = SpectralClustering(
-                n_clusters=n_clusters,
-                affinity='precomputed',
-                assign_labels='kmeans',
-                random_state=42,
-            )
-            labels = clustering.fit_predict(affinity)
+            # Step 2: Normalized Laplacian: L_sym = I - D^(-1/2) A D^(-1/2)
+            # Handle zero degrees
+            D_inv_sqrt = np.diag(1.0 / np.sqrt(np.maximum(degrees, 1e-10)))
+            L_sym = np.eye(n) - D_inv_sqrt @ adjacency @ D_inv_sqrt
+
+            # Ensure symmetry
+            L_sym = (L_sym + L_sym.T) / 2
+
+            # Step 3: Eigen-decomposition (smallest m eigenvectors)
+            eigenvalues, eigenvectors = np.linalg.eigh(L_sym)
+            
+            # Take smallest n_eigenvectors eigenvectors
+            Q = eigenvectors[:, :n_eigenvectors]
+
+            # Step 4: Row-normalize Q
+            row_norms = np.linalg.norm(Q, axis=1, keepdims=True)
+            row_norms = np.maximum(row_norms, 1e-10)  # Avoid division by zero
+            Q_normalized = Q / row_norms
+
+            # Step 5: DBSCAN clustering in eigenvector space
+            clustering = DBSCAN(eps=dbscan_eps, min_samples=dbscan_min_samples)
+            labels = clustering.fit_predict(Q_normalized)
+
+            # Handle noise points (-1 labels) by assigning to nearest cluster
+            noise_mask = labels == -1
+            if noise_mask.any() and not noise_mask.all():
+                valid_labels = labels[~noise_mask]
+                valid_points = Q_normalized[~noise_mask]
+                
+                for i in np.where(noise_mask)[0]:
+                    # Find nearest non-noise point
+                    distances = np.linalg.norm(valid_points - Q_normalized[i], axis=1)
+                    nearest_idx = np.argmin(distances)
+                    labels[i] = valid_labels[nearest_idx]
+
+            # If all points are noise, assign to single cluster
+            if (labels == -1).all():
+                labels = np.zeros(n, dtype=int)
+
+            logger.info(f"Spectral clustering: {n} nodes -> {len(set(labels))} clusters")
+            return labels
 
         except Exception as e:
-            logger.warning(f"Spectral clustering failed: {e}, using fallback")
-            # Fallback: simple threshold-based grouping
-            labels = self._fallback_clustering(similarity_matrix, n_clusters)
-
-        # Organize into Cluster objects
-        clusters: Dict[int, Cluster] = {}
-        n_scene = len(scene_nodes)
-
-        for idx, label in enumerate(labels):
-            if label not in clusters:
-                clusters[label] = Cluster(
-                    cluster_id=label,
-                    scene_nodes=[],
-                    text_nodes=[],
-                )
-
-            if idx < n_scene:
-                clusters[label].scene_nodes.append(scene_nodes[idx])
-            else:
-                clusters[label].text_nodes.append(text_nodes[idx - n_scene])
-
-        # Calculate cluster cohesion
-        for cluster in clusters.values():
-            cluster.cohesion = self._calculate_cohesion(cluster, similarity_matrix, n_scene)
-
-        return list(clusters.values())
+            logger.warning(f"Laplacian spectral clustering failed: {e}, using fallback")
+            return self._fallback_clustering(adjacency, n_eigenvectors)
 
     def _fallback_clustering(
         self,
@@ -366,95 +595,385 @@ class CrossModalLinker:
 
         return labels
 
+    # ========================================================================
+    # Cluster Formation
+    # ========================================================================
+
+    def form_clusters(
+        self,
+        labels: np.ndarray,
+        scene_nodes: List[SceneNode],
+        text_nodes: List[TextNode],
+        adjacency: np.ndarray,
+    ) -> List[Cluster]:
+        """
+        Form Cluster objects from clustering labels.
+
+        Args:
+            labels: Cluster labels from spectral clustering
+            scene_nodes: List of SceneNode
+            text_nodes: List of TextNode
+            adjacency: Adjacency matrix for cohesion calculation
+
+        Returns:
+            List of Cluster objects
+        """
+        n_scene = len(scene_nodes)
+        clusters: Dict[int, Cluster] = {}
+
+        for idx, label in enumerate(labels):
+            label = int(label)
+            if label not in clusters:
+                clusters[label] = Cluster(
+                    cluster_id=label,
+                    scene_nodes=[],
+                    text_nodes=[],
+                )
+
+            if idx < n_scene:
+                clusters[label].scene_nodes.append(scene_nodes[idx])
+            else:
+                clusters[label].text_nodes.append(text_nodes[idx - n_scene])
+
+        # Calculate cluster cohesion
+        for cluster in clusters.values():
+            cluster.cohesion = self._calculate_cohesion(
+                cluster, adjacency, scene_nodes, text_nodes
+            )
+
+        return list(clusters.values())
+
     def _calculate_cohesion(
         self,
         cluster: Cluster,
-        similarity_matrix: np.ndarray,
-        n_scene: int,
-    ) -> float:
-        """Calculate intra-cluster cohesion score."""
-        indices = []
-        for node in cluster.scene_nodes:
-            # Find index in original list
-            pass  # Skip for simplicity
-        for node in cluster.text_nodes:
-            pass
-
-        # Simplified: return average similarity if we have both types
-        if cluster.scene_nodes and cluster.text_nodes:
-            return 0.7
-        return 0.3
-
-    async def extract_links(
-        self,
-        clusters: List[Cluster],
-        similarity_matrix: np.ndarray,
+        adjacency: np.ndarray,
         scene_nodes: List[SceneNode],
         text_nodes: List[TextNode],
-    ) -> List[CrossModalLink]:
+    ) -> float:
+        """Calculate intra-cluster cohesion score."""
+        n_scene = len(scene_nodes)
+        
+        # Get indices of cluster members
+        indices = []
+        
+        scene_id_to_idx = {n.id: i for i, n in enumerate(scene_nodes)}
+        text_id_to_idx = {n.id: i + n_scene for i, n in enumerate(text_nodes)}
+        
+        for node in cluster.scene_nodes:
+            if node.id in scene_id_to_idx:
+                indices.append(scene_id_to_idx[node.id])
+        
+        for node in cluster.text_nodes:
+            if node.id in text_id_to_idx:
+                indices.append(text_id_to_idx[node.id])
+
+        if len(indices) < 2:
+            return 0.5
+
+        # Average pairwise similarity within cluster
+        total_sim = 0.0
+        count = 0
+        
+        for i in range(len(indices)):
+            for j in range(i + 1, len(indices)):
+                total_sim += adjacency[indices[i], indices[j]]
+                count += 1
+
+        return total_sim / count if count > 0 else 0.5
+
+    # ========================================================================
+    # Candidate Generation (Stage 1)
+    # ========================================================================
+
+    def generate_candidate_sets(
+        self,
+        clusters: List[Cluster],
+    ) -> Dict[str, List[TextNode]]:
         """
-        Extract cross-modal links from clusters.
+        Generate candidate text entity sets for each visual entity.
+        
+        Stage 1 of two-stage CMEL process.
 
         Args:
             clusters: List of Cluster objects
-            similarity_matrix: Pre-computed similarity matrix
-            scene_nodes: Original list of scene nodes
-            text_nodes: Original list of text nodes
 
         Returns:
-            List of CrossModalLink objects
+            Mapping of visual entity ID to list of candidate TextNodes
         """
-        logger.info(f"Extracting links from {len(clusters)} clusters")
-
-        links = []
-        n_scene = len(scene_nodes)
+        candidates: Dict[str, List[TextNode]] = {}
 
         for cluster in clusters:
-            # Skip clusters that don't have both types
-            if not cluster.scene_nodes or not cluster.text_nodes:
+            # Skip clusters without both types
+            if not cluster.text_nodes:
                 continue
 
-            # Create links between scene and text nodes in the same cluster
             for scene_node in cluster.scene_nodes:
-                for text_node in cluster.text_nodes:
-                    # Get similarity score
-                    scene_idx = next(
-                        (i for i, n in enumerate(scene_nodes) if n.id == scene_node.id),
-                        None
-                    )
-                    text_idx = next(
-                        (i for i, n in enumerate(text_nodes) if n.id == text_node.id),
-                        None
-                    )
+                candidates[scene_node.id] = cluster.text_nodes.copy()
 
-                    if scene_idx is not None and text_idx is not None:
-                        sim_score = similarity_matrix[scene_idx, n_scene + text_idx]
-                    else:
-                        sim_score = 0.5
+        logger.info(f"Generated candidate sets for {len(candidates)} visual entities")
+        return candidates
 
-                    # Determine link type based on node types
-                    link_type = self._infer_link_type(scene_node, text_node)
+    # ========================================================================
+    # LLM Entity Alignment (Stage 2)
+    # ========================================================================
 
-                    link = CrossModalLink(
-                        visual_node_id=scene_node.id,
-                        text_node_id=text_node.id,
-                        link_type=link_type,
-                        semantic_alignment=float(sim_score),
-                        confidence=float(sim_score * cluster.cohesion),
-                        description=f"{scene_node.label} relates to {text_node.content[:50]}",
-                        marketing_impact=self._infer_marketing_impact(sim_score),
-                        cluster_id=cluster.cluster_id,
-                    )
+    @retry(
+        stop=stop_after_attempt(2),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def align_entity_with_llm(
+        self,
+        visual_entity: SceneNode,
+        candidate_text_entities: List[TextNode],
+        context_chunks: Optional[str] = None,
+    ) -> Tuple[Optional[str], float]:
+        """
+        LLM-based alignment from candidate set.
+        
+        Stage 2 of two-stage CMEL process.
 
-                    # Validate with LLM if confidence is borderline
-                    if self._use_llm_validation and 0.4 < link.confidence < 0.7:
-                        link = await self._validate_link_with_llm(link, scene_node, text_node)
+        Args:
+            visual_entity: The visual entity to align
+            candidate_text_entities: Candidate text entities
+            context_chunks: Optional context text
 
-                    if link.confidence >= self._confidence_threshold:
-                        links.append(link)
+        Returns:
+            Tuple of (matched_text_entity_id or None, confidence)
+        """
+        if not candidate_text_entities:
+            return None, 0.0
 
-        logger.info(f"Extracted {len(links)} cross-modal links")
-        return links
+        # Build candidate entities JSON
+        candidates_json = json.dumps([
+            {
+                "entity_name": t.id,
+                "entity_type": t.node_type,
+                "description": t.content,
+            }
+            for t in candidate_text_entities
+        ], indent=2)
+
+        prompt = ENTITY_ALIGNMENT_PROMPT.format(
+            img_entity_name=visual_entity.label,
+            img_entity_type=visual_entity.node_type,
+            img_entity_description=visual_entity.attributes.get("description", ""),
+            img_entity_features=visual_entity.attributes.get("visual_features", ""),
+            chunk_text=context_chunks or "No additional context available.",
+            candidate_entities_json=candidates_json,
+        )
+
+        try:
+            response = self._model.generate_content(
+                prompt,
+                generation_config=genai.GenerationConfig(
+                    temperature=0.1,
+                ),
+            )
+
+            result = response.text.strip()
+            
+            if result.lower() == "no match":
+                return None, 0.0
+
+            # Find matching text entity
+            for text_entity in candidate_text_entities:
+                if text_entity.id == result or text_entity.content == result:
+                    return text_entity.id, 0.8  # High confidence for LLM match
+
+            # Fuzzy match on content
+            for text_entity in candidate_text_entities:
+                if result.lower() in text_entity.content.lower():
+                    return text_entity.id, 0.7
+
+            return None, 0.0
+
+        except Exception as e:
+            logger.warning(f"LLM alignment failed: {e}")
+            return None, 0.0
+
+    # ========================================================================
+    # Entity Enhancement
+    # ========================================================================
+
+    @retry(
+        stop=stop_after_attempt(2),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def enhance_entity(
+        self,
+        visual_entity: SceneNode,
+        related_text_entities: List[TextNode],
+        context_chunks: Optional[str] = None,
+    ) -> str:
+        """
+        Enhance an unaligned visual entity description using context.
+
+        Args:
+            visual_entity: The visual entity to enhance
+            related_text_entities: Semantically similar text entities
+            context_chunks: Context text for enhancement
+
+        Returns:
+            Enhanced description string
+        """
+        related_json = json.dumps([
+            {"name": t.id, "type": t.node_type, "content": t.content}
+            for t in related_text_entities[:5]  # Limit to 5
+        ], indent=2)
+
+        prompt = ENTITY_ENHANCEMENT_PROMPT.format(
+            entity_name=visual_entity.label,
+            entity_type=visual_entity.node_type,
+            description=visual_entity.attributes.get("description", visual_entity.label),
+            chunk_text=context_chunks or "No additional context available.",
+            related_entities=related_json,
+        )
+
+        try:
+            response = self._model.generate_content(
+                prompt,
+                generation_config=genai.GenerationConfig(
+                    temperature=0.3,
+                    response_mime_type="application/json",
+                ),
+            )
+
+            result = json.loads(response.text.strip())
+            return result.get("description", visual_entity.label)
+
+        except Exception as e:
+            logger.warning(f"Entity enhancement failed: {e}")
+            return visual_entity.attributes.get("description", visual_entity.label)
+
+    async def enhance_unaligned_entities(
+        self,
+        unaligned_visual: List[SceneNode],
+        text_nodes: List[TextNode],
+        adjacency: np.ndarray,
+        scene_nodes: List[SceneNode],
+        context_chunks: Optional[str] = None,
+    ) -> Dict[str, str]:
+        """
+        Enhance all unaligned visual entities.
+
+        Args:
+            unaligned_visual: List of unaligned visual entities
+            text_nodes: All text nodes for similarity lookup
+            adjacency: Adjacency matrix
+            scene_nodes: All scene nodes (for index lookup)
+            context_chunks: Context text
+
+        Returns:
+            Mapping of entity_id to enhanced description
+        """
+        enhanced = {}
+        n_scene = len(scene_nodes)
+
+        # Build index mappings
+        scene_id_to_idx = {n.id: i for i, n in enumerate(scene_nodes)}
+
+        for visual_entity in unaligned_visual:
+            scene_idx = scene_id_to_idx.get(visual_entity.id)
+            if scene_idx is None:
+                continue
+
+            # Find semantically similar text entities
+            text_similarities = []
+            for i, text_node in enumerate(text_nodes):
+                text_idx = n_scene + i
+                sim = adjacency[scene_idx, text_idx] if text_idx < adjacency.shape[1] else 0.0
+                text_similarities.append((text_node, sim))
+
+            # Sort by similarity and take top related
+            text_similarities.sort(key=lambda x: x[1], reverse=True)
+            related = [t for t, s in text_similarities[:5] if s > 0.3]
+
+            if related:
+                enhanced_desc = await self.enhance_entity(
+                    visual_entity, related, context_chunks
+                )
+                enhanced[visual_entity.id] = enhanced_desc
+
+        logger.info(f"Enhanced {len(enhanced)} unaligned entities")
+        return enhanced
+
+    # ========================================================================
+    # Global Entity Construction
+    # ========================================================================
+
+    @retry(
+        stop=stop_after_attempt(2),
+        wait=wait_exponential(multiplier=1, min=2, max=10),
+    )
+    async def create_global_entity(
+        self,
+        creative_id: str,
+        scene_nodes: List[SceneNode],
+        scene_metadata: Optional[Dict[str, Any]] = None,
+    ) -> GlobalEntity:
+        """
+        Create a global entity representing the entire scene.
+
+        Args:
+            creative_id: The creative ID
+            scene_nodes: Local entities in the scene
+            scene_metadata: Optional metadata about the scene
+
+        Returns:
+            GlobalEntity object
+        """
+        # Format local entities for prompt
+        local_entities_text = "\n".join([
+            f"- {n.node_type}: {n.label}"
+            for n in scene_nodes[:20]  # Limit for prompt length
+        ])
+
+        metadata_text = json.dumps(scene_metadata or {}, indent=2)
+
+        prompt = GLOBAL_ENTITY_EXTRACTION_PROMPT.format(
+            local_entities=local_entities_text,
+            scene_metadata=metadata_text,
+        )
+
+        try:
+            response = self._model.generate_content(
+                prompt,
+                generation_config=genai.GenerationConfig(
+                    temperature=0.3,
+                    response_mime_type="application/json",
+                ),
+            )
+
+            result = json.loads(response.text.strip())
+
+            global_entity = GlobalEntity(
+                id=f"global_{creative_id}",
+                scene_description=result.get("scene_description", ""),
+                scene_type=result.get("scene_type"),
+                mood=result.get("mood"),
+                visual_style=result.get("visual_style"),
+                dominant_colors=result.get("color_palette", []),
+                main_subject=result.get("main_subject"),
+                local_entity_ids=[n.id for n in scene_nodes],
+            )
+
+            logger.info(f"Created global entity for creative {creative_id}")
+            return global_entity
+
+        except Exception as e:
+            logger.warning(f"Global entity creation failed: {e}")
+            # Return minimal global entity
+            return GlobalEntity(
+                id=f"global_{creative_id}",
+                scene_description="Scene with " + ", ".join(
+                    n.node_type.lower() for n in scene_nodes[:5]
+                ),
+                local_entity_ids=[n.id for n in scene_nodes],
+            )
+
+    # ========================================================================
+    # Link Extraction (Legacy Support)
+    # ========================================================================
 
     def _infer_link_type(self, scene_node: SceneNode, text_node: TextNode) -> str:
         """Infer link type based on node types."""
@@ -534,6 +1053,79 @@ class CrossModalLinker:
 
         return link
 
+    async def extract_links(
+        self,
+        clusters: List[Cluster],
+        adjacency: np.ndarray,
+        scene_nodes: List[SceneNode],
+        text_nodes: List[TextNode],
+    ) -> List[CrossModalLink]:
+        """
+        Extract cross-modal links from clusters.
+
+        Args:
+            clusters: List of Cluster objects
+            adjacency: Adjacency matrix
+            scene_nodes: Original list of scene nodes
+            text_nodes: Original list of text nodes
+
+        Returns:
+            List of CrossModalLink objects
+        """
+        logger.info(f"Extracting links from {len(clusters)} clusters")
+
+        links = []
+        n_scene = len(scene_nodes)
+
+        # Build index mappings
+        scene_id_to_idx = {n.id: i for i, n in enumerate(scene_nodes)}
+        text_id_to_idx = {n.id: i for i, n in enumerate(text_nodes)}
+
+        for cluster in clusters:
+            # Skip clusters that don't have both types
+            if not cluster.scene_nodes or not cluster.text_nodes:
+                continue
+
+            # Create links between scene and text nodes in the same cluster
+            for scene_node in cluster.scene_nodes:
+                for text_node in cluster.text_nodes:
+                    # Get similarity score
+                    scene_idx = scene_id_to_idx.get(scene_node.id)
+                    text_idx = text_id_to_idx.get(text_node.id)
+
+                    if scene_idx is not None and text_idx is not None:
+                        sim_score = adjacency[scene_idx, n_scene + text_idx]
+                    else:
+                        sim_score = 0.5
+
+                    # Determine link type based on node types
+                    link_type = self._infer_link_type(scene_node, text_node)
+
+                    link = CrossModalLink(
+                        visual_node_id=scene_node.id,
+                        text_node_id=text_node.id,
+                        link_type=link_type,
+                        semantic_alignment=float(sim_score),
+                        confidence=float(sim_score * cluster.cohesion),
+                        description=f"{scene_node.label} relates to {text_node.content[:50]}",
+                        marketing_impact=self._infer_marketing_impact(sim_score),
+                        cluster_id=cluster.cluster_id,
+                    )
+
+                    # Validate with LLM if confidence is borderline
+                    if self._use_llm_validation and 0.4 < link.confidence < 0.7:
+                        link = await self._validate_link_with_llm(link, scene_node, text_node)
+
+                    if link.confidence >= self._confidence_threshold:
+                        links.append(link)
+
+        logger.info(f"Extracted {len(links)} cross-modal links")
+        return links
+
+    # ========================================================================
+    # Main Pipeline Methods
+    # ========================================================================
+
     async def link_creative(
         self,
         creative_id: str,
@@ -541,7 +1133,8 @@ class CrossModalLinker:
         text_nodes: List[Dict[str, Any]],
     ) -> List[CrossModalLink]:
         """
-        Full pipeline to create cross-modal links for a creative.
+        Legacy pipeline to create cross-modal links for a creative.
+        Uses basic spectral clustering without enhanced CMEL.
 
         Args:
             creative_id: The creative ID
@@ -561,29 +1154,164 @@ class CrossModalLinker:
         embedded_scene = await self.embed_scene_nodes(scene_nodes)
         embedded_text = await self.embed_text_nodes(text_nodes)
 
-        # Step 2: Build similarity matrix
-        similarity = self.build_similarity_matrix(embedded_scene, embedded_text)
+        # Step 2: Build similarity matrix (simple cosine similarity)
+        adjacency = await self.build_weighted_adjacency(
+            embedded_scene, embedded_text, existing_relations=None
+        )
 
-        if similarity.size == 0:
+        if adjacency.size == 0:
             return []
 
         # Step 3: Cluster entities
-        clusters = self.cluster_entities(
-            embedded_scene,
-            embedded_text,
-            similarity,
-        )
+        labels = self.spectral_cluster_laplacian(adjacency)
+        clusters = self.form_clusters(labels, embedded_scene, embedded_text, adjacency)
 
         # Step 4: Extract links
         links = await self.extract_links(
             clusters,
-            similarity,
+            adjacency,
             embedded_scene,
             embedded_text,
         )
 
         logger.info(f"Created {len(links)} cross-modal links for creative {creative_id}")
         return links
+
+    async def link_creative_enhanced(
+        self,
+        creative_id: str,
+        scene_nodes: List[Dict[str, Any]],
+        text_nodes: List[Dict[str, Any]],
+        existing_relations: Optional[List[GraphEdge]] = None,
+        context_chunks: Optional[str] = None,
+        scene_metadata: Optional[Dict[str, Any]] = None,
+    ) -> CMELResult:
+        """
+        Enhanced CMEL pipeline based on MMGraphRAG paper.
+
+        Features:
+        - Weighted adjacency with LLM relation weights
+        - Laplacian spectral clustering with DBSCAN
+        - Two-stage linking: candidate generation + LLM alignment
+        - Entity enhancement for unaligned visual entities
+        - Global entity construction
+
+        Args:
+            creative_id: The creative ID
+            scene_nodes: List of extracted scene nodes
+            text_nodes: List of extracted text nodes
+            existing_relations: Optional list of existing graph edges
+            context_chunks: Optional context text for enhancement
+            scene_metadata: Optional scene metadata for global entity
+
+        Returns:
+            CMELResult with aligned pairs, enhancements, and global entity
+        """
+        logger.info(f"Running enhanced CMEL for creative {creative_id}")
+
+        result = CMELResult()
+
+        if not scene_nodes:
+            logger.info("No scene nodes to link")
+            return result
+
+        # Step 1: Embed all nodes
+        embedded_scene = await self.embed_scene_nodes(scene_nodes)
+        embedded_text = await self.embed_text_nodes(text_nodes) if text_nodes else []
+
+        # Step 2: Build weighted adjacency matrix
+        adjacency = await self.build_weighted_adjacency(
+            embedded_scene, embedded_text, existing_relations
+        )
+
+        if adjacency.size == 0:
+            return result
+
+        # Step 3: Laplacian spectral clustering
+        labels = self.spectral_cluster_laplacian(adjacency)
+        clusters = self.form_clusters(labels, embedded_scene, embedded_text, adjacency)
+
+        result.n_clusters = len(clusters)
+        result.cluster_cohesion_avg = (
+            sum(c.cohesion for c in clusters) / len(clusters)
+            if clusters else 0.0
+        )
+
+        # Step 4: Two-stage linking
+        if embedded_text:
+            # Stage 1: Generate candidate sets
+            candidate_sets = self.generate_candidate_sets(clusters)
+
+            # Stage 2: LLM alignment for each visual entity
+            aligned_visual_ids = set()
+            aligned_text_ids = set()
+
+            for visual_id, candidates in candidate_sets.items():
+                # Find the visual entity
+                visual_entity = next(
+                    (n for n in embedded_scene if n.id == visual_id), None
+                )
+                if not visual_entity:
+                    continue
+
+                matched_id, confidence = await self.align_entity_with_llm(
+                    visual_entity, candidates, context_chunks
+                )
+
+                if matched_id and confidence >= self._confidence_threshold:
+                    result.add_aligned_pair(visual_id, matched_id, confidence)
+                    aligned_visual_ids.add(visual_id)
+                    aligned_text_ids.add(matched_id)
+
+            # Identify unaligned entities
+            result.unaligned_visual = [
+                n.id for n in embedded_scene if n.id not in aligned_visual_ids
+            ]
+            result.unaligned_text = [
+                n.id for n in embedded_text if n.id not in aligned_text_ids
+            ]
+
+            # Step 5: Enhance unaligned visual entities
+            unaligned_nodes = [
+                n for n in embedded_scene if n.id in result.unaligned_visual
+            ]
+            if unaligned_nodes:
+                result.enhanced_entities = await self.enhance_unaligned_entities(
+                    unaligned_nodes, embedded_text, adjacency,
+                    embedded_scene, context_chunks
+                )
+        else:
+            # No text nodes - all visual entities are unaligned
+            result.unaligned_visual = [n.id for n in embedded_scene]
+
+        # Step 6: Create global entity
+        result.global_entity = await self.create_global_entity(
+            creative_id, embedded_scene, scene_metadata
+        )
+
+        # Populate fusion stats
+        result.fusion_stats = {
+            "total_visual": len(embedded_scene),
+            "total_text": len(embedded_text),
+            "aligned_count": len(result.aligned_pairs),
+            "enhanced_count": len(result.enhanced_entities),
+            "alignment_rate": (
+                len(result.aligned_pairs) / len(embedded_scene)
+                if embedded_scene else 0.0
+            ),
+        }
+
+        logger.info(
+            f"Enhanced CMEL complete: {len(result.aligned_pairs)} aligned, "
+            f"{len(result.enhanced_entities)} enhanced, "
+            f"global entity: {result.global_entity.id if result.global_entity else 'None'}"
+        )
+
+        return result
+
+    # ========================================================================
+    # Neo4j Storage
+    # ========================================================================
 
     async def store_links_in_neo4j(
         self,
@@ -635,8 +1363,117 @@ class CrossModalLinker:
 
         return count
 
+    async def store_cmel_result_in_neo4j(
+        self,
+        creative_id: str,
+        result: CMELResult,
+    ) -> Dict[str, int]:
+        """
+        Store enhanced CMEL result in Neo4j.
 
-# Singleton instance
+        Args:
+            creative_id: The creative ID
+            result: CMELResult from enhanced CMEL
+
+        Returns:
+            Counts of stored entities
+        """
+        counts = {"aligned": 0, "enhanced": 0, "global": 0}
+
+        # Store aligned pairs
+        for visual_id, text_id in result.aligned_pairs:
+            score = result.get_alignment_score(visual_id, text_id)
+            
+            query = """
+            MATCH (v:SceneNode {id: $visual_id})
+            MATCH (t) WHERE t.id = $text_id
+            MERGE (v)-[r:CMEL_ALIGNED]->(t)
+            SET r.alignment_score = $score,
+                r.method = 'enhanced_cmel'
+            """
+            
+            try:
+                self._neo4j.run_write_query(query, {
+                    "visual_id": f"scene_{creative_id}_{visual_id}",
+                    "text_id": text_id,
+                    "score": score,
+                })
+                counts["aligned"] += 1
+            except Exception as e:
+                logger.warning(f"Failed to store aligned pair: {e}")
+
+        # Store enhanced descriptions
+        for entity_id, enhanced_desc in result.enhanced_entities.items():
+            query = """
+            MATCH (n:SceneNode {id: $node_id})
+            SET n.enhanced_description = $enhanced_desc,
+                n.cmel_enhanced = true
+            """
+            
+            try:
+                self._neo4j.run_write_query(query, {
+                    "node_id": f"scene_{creative_id}_{entity_id}",
+                    "enhanced_desc": enhanced_desc,
+                })
+                counts["enhanced"] += 1
+            except Exception as e:
+                logger.warning(f"Failed to store enhanced entity: {e}")
+
+        # Store global entity
+        if result.global_entity:
+            ge = result.global_entity
+            
+            query = """
+            MERGE (g:GlobalEntity {id: $id})
+            SET g.scene_description = $scene_description,
+                g.scene_type = $scene_type,
+                g.mood = $mood,
+                g.visual_style = $visual_style,
+                g.dominant_colors = $colors,
+                g.main_subject = $main_subject
+            WITH g
+            MATCH (c:Creative {id: $creative_id})
+            MERGE (c)-[:HAS_GLOBAL_ENTITY]->(g)
+            """
+            
+            try:
+                self._neo4j.run_write_query(query, {
+                    "id": ge.id,
+                    "scene_description": ge.scene_description,
+                    "scene_type": ge.scene_type,
+                    "mood": ge.mood,
+                    "visual_style": ge.visual_style,
+                    "colors": ge.dominant_colors,
+                    "main_subject": ge.main_subject,
+                    "creative_id": creative_id,
+                })
+                counts["global"] = 1
+            except Exception as e:
+                logger.warning(f"Failed to store global entity: {e}")
+
+            # Link global entity to local entities
+            for local_id in ge.local_entity_ids:
+                link_query = """
+                MATCH (g:GlobalEntity {id: $global_id})
+                MATCH (n:SceneNode {id: $local_id})
+                MERGE (g)-[:CONTAINS_ENTITY]->(n)
+                """
+                
+                try:
+                    self._neo4j.run_write_query(link_query, {
+                        "global_id": ge.id,
+                        "local_id": f"scene_{creative_id}_{local_id}",
+                    })
+                except Exception:
+                    pass  # Non-critical
+
+        return counts
+
+
+# ============================================================================
+# Singleton Instance
+# ============================================================================
+
 _cross_modal_linker: Optional[CrossModalLinker] = None
 
 
