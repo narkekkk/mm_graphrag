@@ -310,8 +310,13 @@ class IncrementalUpdater:
     ) -> List[str]:
         """Find communities affected by a creative's nodes."""
         query = """
-        MATCH (c:Creative {id: $creative_id})-[]->(n)
-        OPTIONAL MATCH (n)-[:BELONGS_TO]->(comm:Community)
+        MATCH (c:Creative {id: $creative_id})
+        OPTIONAL MATCH (c)-[]-(n)
+        OPTIONAL MATCH (n)-[]-(m)
+        WITH collect(DISTINCT n) + collect(DISTINCT m) as impacted_nodes
+        UNWIND impacted_nodes as node
+        WITH DISTINCT node
+        OPTIONAL MATCH (node)-[:BELONGS_TO]->(comm:Community)
         WITH collect(DISTINCT comm.id) as community_ids
         RETURN [cid IN community_ids WHERE cid IS NOT NULL] as communities
         """
@@ -329,10 +334,14 @@ class IncrementalUpdater:
         """Update embeddings for a creative's nodes."""
         # Get all text content from the creative's nodes
         query = """
-        MATCH (c:Creative {id: $creative_id})-[]->(n)
-        WHERE n.description IS NOT NULL OR n.content IS NOT NULL OR n.label IS NOT NULL
+        MATCH (c:Creative {id: $creative_id})-[]-(n)
+        WHERE n.description IS NOT NULL
+           OR n.content IS NOT NULL
+           OR n.label IS NOT NULL
+           OR n.scene_description IS NOT NULL
+           OR n.main_subject IS NOT NULL
         RETURN n.id as node_id,
-               COALESCE(n.description, n.content, n.label, '') as text,
+               COALESCE(n.description, n.content, n.label, n.scene_description, n.main_subject, '') as text,
                labels(n)[0] as node_type
         """
         results = self._neo4j.run_query(query, {"creative_id": creative_id})
@@ -420,4 +429,3 @@ def get_incremental_updater() -> IncrementalUpdater:
     if _incremental_updater is None:
         _incremental_updater = IncrementalUpdater()
     return _incremental_updater
-

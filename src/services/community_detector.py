@@ -91,6 +91,7 @@ class CommunityDetector:
         include_scene_nodes: bool = True,
         include_text_nodes: bool = True,
         include_legacy_nodes: bool = True,
+        include_mmkg_nodes: bool = True,
     ) -> nx.Graph:
         """
         Export Neo4j graph to NetworkX for community detection.
@@ -115,6 +116,8 @@ class CommunityDetector:
             node_types.extend(["TextNode"])
         if include_legacy_nodes:
             node_types.extend(["Hook", "Speaker", "Object", "Emotion", "CTA", "Scenario", "Context"])
+        if include_mmkg_nodes:
+            node_types.extend(["TextEntity", "ImageEntity", "FeatureBlock", "ImageGlobal", "MMEntity"])
 
         if not node_types:
             logger.warning("No node types selected for export")

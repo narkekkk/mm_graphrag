@@ -136,6 +136,10 @@ async def upload_creative(
         created_at=creative.created_at,
         competitor_id=creative.competitor_id,
         assets_count=0,
+        pipeline_version=creative.pipeline_version,
+        mmkg_status=creative.mmkg_status,
+        mmkg_indexed_at=creative.mmkg_indexed_at,
+        mmkg_quality_score=creative.mmkg_quality_score,
     )
 
 
@@ -210,6 +214,10 @@ async def upload_creatives_batch(
                 created_at=creative.created_at,
                 competitor_id=creative.competitor_id,
                 assets_count=0,
+                pipeline_version=creative.pipeline_version,
+                mmkg_status=creative.mmkg_status,
+                mmkg_indexed_at=creative.mmkg_indexed_at,
+                mmkg_quality_score=creative.mmkg_quality_score,
             ))
             
         except Exception as e:
@@ -280,6 +288,10 @@ async def list_creatives(
             processed_at=creative.processed_at,
             competitor_id=creative.competitor_id,
             assets_count=assets_count or 0,
+            pipeline_version=creative.pipeline_version,
+            mmkg_status=creative.mmkg_status,
+            mmkg_indexed_at=creative.mmkg_indexed_at,
+            mmkg_quality_score=creative.mmkg_quality_score,
         ))
     
     pages = (total + page_size - 1) // page_size if total else 0
@@ -331,6 +343,10 @@ async def get_creative(
         processed_at=creative.processed_at,
         competitor_id=creative.competitor_id,
         assets_count=assets_count or 0,
+        pipeline_version=creative.pipeline_version,
+        mmkg_status=creative.mmkg_status,
+        mmkg_indexed_at=creative.mmkg_indexed_at,
+        mmkg_quality_score=creative.mmkg_quality_score,
     )
 
 
@@ -363,6 +379,14 @@ async def delete_creative(
     try:
         qdrant = get_qdrant_client()
         await qdrant.delete_by_creative_id(str(creative_id))
+        await qdrant.delete_by_creative_id(
+            str(creative_id),
+            collection_name=qdrant.mmkg_collection_name,
+        )
+        await qdrant.delete_by_creative_id(
+            str(creative_id),
+            collection_name=qdrant.community_collection_name,
+        )
     except Exception as e:
         logger.warning(f"Failed to delete vectors from Qdrant: {e}")
     
@@ -420,5 +444,8 @@ async def reprocess_creative(
         created_at=creative.created_at,
         competitor_id=creative.competitor_id,
         assets_count=assets_count or 0,
+        pipeline_version=creative.pipeline_version,
+        mmkg_status=creative.mmkg_status,
+        mmkg_indexed_at=creative.mmkg_indexed_at,
+        mmkg_quality_score=creative.mmkg_quality_score,
     )
-

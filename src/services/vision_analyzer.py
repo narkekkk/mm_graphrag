@@ -5,7 +5,7 @@ import base64
 import json
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
@@ -26,6 +26,11 @@ from src.models.semantic_graph import (
 from src.services.storage import get_storage_service
 from src.services.video_processor import get_video_processor, AssetFrame
 from prompts.semantic_graph_prompt import SEMANTIC_GRAPH_PROMPT
+from prompts.yolo_crop_analysis_prompt import (
+    CROP_ANALYSIS_PROMPT,
+    BATCH_CROP_ANALYSIS_PROMPT,
+    VIDEO_YOLO_SUMMARY_PROMPT,
+)
 
 settings = get_settings()
 logger = structlog.get_logger()
@@ -619,8 +624,8 @@ Return ONLY the JSON object, no additional text."""
     
     def _parse_response(self, response_text: str) -> ExtractedAssets:
         """Parse LLM response into ExtractedAssets model."""
+        data = None
         try:
-            # Clean response if needed
             text = response_text.strip()
             if text.startswith("```json"):
                 text = text[7:]
@@ -631,13 +636,11 @@ Return ONLY the JSON object, no additional text."""
             
             data = json.loads(text)
             
-            # Handle case when API returns a list instead of dict
             if isinstance(data, list):
-                logger.warning(f"API returned list instead of dict, attempting to extract first object")
+                logger.warning("API returned list instead of dict, attempting to extract first object")
                 if data and isinstance(data[0], dict):
                     data = data[0]
                 else:
-                    # Try to merge list items if they look like partial results
                     merged = {}
                     for item in data:
                         if isinstance(item, dict):
@@ -649,13 +652,13 @@ Return ONLY the JSON object, no additional text."""
         except json.JSONDecodeError as e:
             logger.error(f"Failed to parse JSON response: {e}")
             logger.debug(f"Response text: {response_text[:500]}")
-            # Return empty result on parse failure
             return ExtractedAssets(
                 overall_summary="Failed to parse LLM response",
             )
-        except TypeError as e:
+        except (TypeError, Exception) as e:
             logger.error(f"Failed to create ExtractedAssets: {e}")
-            logger.debug(f"Data type: {type(data)}, data: {str(data)[:500]}")
+            if data is not None:
+                logger.debug(f"Data type: {type(data)}, data: {str(data)[:500]}")
             return ExtractedAssets(
                 overall_summary=f"Failed to parse response: {str(e)}",
             )
@@ -959,6 +962,519 @@ Return ONLY the JSON object, no additional text."""
         )
         
         return graph, node_frames
+    
+    # =========================================================================
+    # YOLO-ENHANCED ANALYSIS (detect first, then analyze per-crop)
+    # =========================================================================
+    
+    async def analyze_video_with_yolo(
+        self,
+        video_data: bytes,
+        mime_type: str = "video/mp4",
+    ) -> Tuple[ExtractedAssets, "YOLOVideoResult"]:
+        """
+        YOLO-enhanced video analysis pipeline.
+        
+        NEW approach that:
+        1. Runs YOLOv8 to detect objects/people on keyframes
+        2. Crops detected regions from frames
+        3. Sends each crop (+ full frame for context) to Gemini for focused analysis
+        4. Tracks objects across frames to avoid duplicate analysis
+        5. Aggregates per-crop LLM results into ExtractedAssets
+        
+        This gives much better detail per object than analyzing whole frames at once.
+        
+        Args:
+            video_data: Raw video bytes
+            mime_type: Video MIME type
+            
+        Returns:
+            Tuple of (ExtractedAssets, YOLOVideoResult with raw detections)
+        """
+        import time
+        from src.services.yolo_detector import get_yolo_detector, YOLOVideoResult
+        
+        start_time = time.time()
+        
+        # Step 1: Run YOLO detection + tracking
+        logger.info("Starting YOLO-enhanced video analysis")
+        yolo = get_yolo_detector()
+        
+        loop = asyncio.get_event_loop()
+        yolo_result = await loop.run_in_executor(
+            _thread_pool,
+            lambda: yolo.analyze_video(
+                video_data,
+                frame_interval=settings.yolo_frame_interval,
+                max_frames=settings.yolo_max_frames,
+                marketing_only=settings.yolo_marketing_only,
+            ),
+        )
+        
+        yolo_time = time.time() - start_time
+        logger.info(
+            f"YOLO detection complete in {yolo_time:.2f}s: "
+            f"{yolo_result.unique_objects} unique objects, "
+            f"{yolo_result.total_detections} total detections"
+        )
+        
+        if not yolo_result.tracked_objects:
+            logger.warning("No objects detected by YOLO, falling back to standard analysis")
+            assets = await self.analyze_video(video_data, mime_type, use_fast_mode=True)
+            return assets, yolo_result
+        
+        # Step 2: Analyze each tracked object's best crop with LLM
+        analysis_start = time.time()
+        crop_analyses = await self._analyze_tracked_objects(yolo_result)
+        
+        analysis_time = time.time() - analysis_start
+        logger.info(f"LLM crop analysis complete in {analysis_time:.2f}s for {len(crop_analyses)} objects")
+        
+        # Step 3: Generate video-level summary from all analyses
+        summary_start = time.time()
+        video_summary = await self._generate_yolo_video_summary(yolo_result, crop_analyses)
+        summary_time = time.time() - summary_start
+        
+        # Step 4: Aggregate into ExtractedAssets
+        assets = self._aggregate_yolo_to_assets(crop_analyses, video_summary)
+        
+        total_time = time.time() - start_time
+        logger.info(
+            f"YOLO-enhanced analysis complete in {total_time:.2f}s "
+            f"(YOLO: {yolo_time:.2f}s, LLM crops: {analysis_time:.2f}s, "
+            f"summary: {summary_time:.2f}s)"
+        )
+        
+        return assets, yolo_result
+    
+    async def _analyze_tracked_objects(
+        self,
+        yolo_result: "YOLOVideoResult",
+    ) -> List[Dict[str, Any]]:
+        """
+        Send each tracked object's best crop to Gemini for detailed analysis.
+        
+        Uses batch processing: sends the full frame + crop together so the LLM
+        has context about WHERE the crop sits in the frame.
+        """
+        from src.services.yolo_detector import TrackedObject
+        
+        analyses = []
+        
+        # Group tracked objects by their best detection's frame for batch efficiency
+        frame_groups: Dict[int, List["TrackedObject"]] = {}
+        for obj in yolo_result.tracked_objects:
+            if obj.best_detection and obj.best_detection.crop_base64:
+                fidx = obj.best_detection.frame_index
+                frame_groups.setdefault(fidx, []).append(obj)
+        
+        # Process each frame group
+        for frame_idx, objects in frame_groups.items():
+            # Find the frame result with the full frame image
+            frame_result = None
+            for fr in yolo_result.frame_results:
+                if fr.frame_index == frame_idx:
+                    frame_result = fr
+                    break
+            
+            if not frame_result or not frame_result.frame_base64:
+                continue
+            
+            # Limit crops per frame to control API costs
+            objects_to_analyze = sorted(
+                objects, key=lambda o: o.avg_confidence, reverse=True
+            )[:settings.yolo_max_crops_per_frame]
+            
+            try:
+                if len(objects_to_analyze) == 1:
+                    # Single crop: use focused single-crop prompt
+                    obj = objects_to_analyze[0]
+                    result = await self._analyze_single_crop(
+                        obj, frame_result.frame_base64
+                    )
+                    if result:
+                        result["track_id"] = obj.track_id
+                        result["yolo_class"] = obj.class_name
+                        result["first_seen"] = obj.first_seen
+                        result["last_seen"] = obj.last_seen
+                        result["duration"] = obj.duration
+                        result["frame_count"] = obj.frame_count
+                        analyses.append(result)
+                else:
+                    # Multiple crops from same frame: use batch prompt
+                    batch_results = await self._analyze_crop_batch(
+                        objects_to_analyze, frame_result
+                    )
+                    for obj, result in zip(objects_to_analyze, batch_results):
+                        if result:
+                            result["track_id"] = obj.track_id
+                            result["yolo_class"] = obj.class_name
+                            result["first_seen"] = obj.first_seen
+                            result["last_seen"] = obj.last_seen
+                            result["duration"] = obj.duration
+                            result["frame_count"] = obj.frame_count
+                            analyses.append(result)
+            
+            except Exception as e:
+                logger.warning(f"Failed to analyze crops for frame {frame_idx}: {e}")
+                continue
+        
+        return analyses
+    
+    @retry(
+        stop=stop_after_attempt(2),
+        wait=wait_exponential(multiplier=1, min=2, max=30),
+    )
+    async def _analyze_single_crop(
+        self,
+        tracked_obj: "TrackedObject",
+        frame_base64: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Analyze a single cropped detection with LLM."""
+        det = tracked_obj.best_detection
+        if not det or not det.crop_base64:
+            return None
+        
+        prompt = CROP_ANALYSIS_PROMPT.format(
+            class_name=det.class_name,
+            confidence=det.confidence,
+            relative_position=det.relative_position,
+            relative_size=det.relative_size,
+            timestamp=det.timestamp,
+        )
+        
+        # Send full frame + crop
+        content = [
+            "Here is the FULL FRAME for context:",
+            types.Part.from_bytes(
+                data=base64.b64decode(frame_base64),
+                mime_type="image/jpeg",
+            ),
+            "Here is the CROPPED REGION to analyze:",
+            types.Part.from_bytes(
+                data=base64.b64decode(det.crop_base64),
+                mime_type="image/jpeg",
+            ),
+            prompt,
+        ]
+        
+        response = self._client.models.generate_content(
+            model=self._model_name,
+            contents=content,
+            config=types.GenerateContentConfig(
+                temperature=0.1,
+                response_mime_type="application/json",
+            ),
+        )
+        
+        response_text = self._extract_response_text(response)
+        return self._parse_json_safe(response_text)
+    
+    @retry(
+        stop=stop_after_attempt(2),
+        wait=wait_exponential(multiplier=1, min=2, max=30),
+    )
+    async def _analyze_crop_batch(
+        self,
+        objects: List["TrackedObject"],
+        frame_result: "YOLOFrameResult",
+    ) -> List[Optional[Dict[str, Any]]]:
+        """Analyze multiple crops from the same frame in one LLM call."""
+        from src.services.yolo_detector import YOLOFrameResult
+        
+        # Build detection summary
+        det_lines = []
+        for i, obj in enumerate(objects):
+            det = obj.best_detection
+            if det:
+                det_lines.append(
+                    f"  [{i}] {det.class_name} (conf: {det.confidence:.0%}, "
+                    f"pos: {det.relative_position}, size: {det.relative_size})"
+                )
+        
+        detection_summary = "\n".join(det_lines)
+        
+        prompt = BATCH_CROP_ANALYSIS_PROMPT.format(
+            num_crops=len(objects),
+            timestamp=frame_result.timestamp,
+            detection_summary=detection_summary,
+        )
+        
+        # Build content: full frame + each crop
+        content = [
+            "FULL FRAME:",
+            types.Part.from_bytes(
+                data=base64.b64decode(frame_result.frame_base64),
+                mime_type="image/jpeg",
+            ),
+        ]
+        
+        for i, obj in enumerate(objects):
+            det = obj.best_detection
+            if det and det.crop_base64:
+                content.append(f"CROP [{i}] - {det.class_name}:")
+                content.append(types.Part.from_bytes(
+                    data=base64.b64decode(det.crop_base64),
+                    mime_type="image/jpeg",
+                ))
+        
+        content.append(prompt)
+        
+        response = self._client.models.generate_content(
+            model=self._model_name,
+            contents=content,
+            config=types.GenerateContentConfig(
+                temperature=0.1,
+                response_mime_type="application/json",
+            ),
+        )
+        
+        response_text = self._extract_response_text(response)
+        parsed = self._parse_json_safe(response_text)
+        
+        if not parsed:
+            return [None] * len(objects)
+        
+        # Extract per-element results
+        elements = parsed.get("elements", [])
+        results = []
+        for i in range(len(objects)):
+            elem = next(
+                (e for e in elements if e.get("detection_index") == i),
+                elements[i] if i < len(elements) else None,
+            )
+            if elem:
+                elem["frame_analysis"] = parsed.get("frame_analysis", {})
+                elem["relationships"] = [
+                    r for r in parsed.get("relationships", [])
+                    if r.get("source_index") == i or r.get("target_index") == i
+                ]
+            results.append(elem)
+        
+        return results
+    
+    async def _generate_yolo_video_summary(
+        self,
+        yolo_result: "YOLOVideoResult",
+        crop_analyses: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Generate video-level summary from tracked objects + LLM crop analyses."""
+        # Build tracked objects summary
+        tracked_lines = []
+        for obj in yolo_result.tracked_objects:
+            analysis = next(
+                (a for a in crop_analyses if a.get("track_id") == obj.track_id),
+                None,
+            )
+            desc = ""
+            if analysis:
+                desc = analysis.get("detailed_description", analysis.get("element_type", ""))
+            tracked_lines.append(
+                f"  - {obj.track_id}: {obj.class_name} "
+                f"(frames: {obj.frame_count}, time: {obj.first_seen:.1f}s-{obj.last_seen:.1f}s) "
+                f"- {desc}"
+            )
+        
+        # Build frame summaries
+        frame_lines = []
+        for fr in yolo_result.frame_results[:10]:
+            classes = [d.class_name for d in fr.detections]
+            frame_lines.append(
+                f"  - Frame at {fr.timestamp:.1f}s: {len(fr.detections)} objects "
+                f"({', '.join(set(classes))})"
+            )
+        
+        # Calculate total duration from frame results
+        duration = 0.0
+        if yolo_result.frame_results:
+            duration = max(fr.timestamp for fr in yolo_result.frame_results)
+        
+        prompt = VIDEO_YOLO_SUMMARY_PROMPT.format(
+            duration=duration,
+            num_tracked=len(yolo_result.tracked_objects),
+            tracked_summary="\n".join(tracked_lines),
+            frame_summaries="\n".join(frame_lines),
+        )
+        
+        try:
+            response = self._client.models.generate_content(
+                model=self._model_name,
+                contents=[prompt],
+                config=types.GenerateContentConfig(
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                ),
+            )
+            
+            response_text = self._extract_response_text(response)
+            return self._parse_json_safe(response_text) or {}
+            
+        except Exception as e:
+            logger.warning(f"Failed to generate YOLO video summary: {e}")
+            return {}
+    
+    def _aggregate_yolo_to_assets(
+        self,
+        crop_analyses: List[Dict[str, Any]],
+        video_summary: Dict[str, Any],
+    ) -> ExtractedAssets:
+        """
+        Convert per-crop LLM analyses into ExtractedAssets format.
+        
+        Maps YOLO detection + LLM crop analysis → hooks, speakers, objects, etc.
+        """
+        from src.models.asset import (
+            ExtractedHook, ExtractedSpeaker, ExtractedObject,
+            ExtractedScenario, ExtractedContext, ExtractedCTA, ExtractedEmotion,
+        )
+        
+        hooks = []
+        speakers = []
+        objects = []
+        scenarios = []
+        contexts = []
+        ctas = []
+        emotions = []
+        
+        for analysis in crop_analyses:
+            element_type = analysis.get("element_type", "").lower()
+            yolo_class = analysis.get("yolo_class", "")
+            first_seen = analysis.get("first_seen", 0.0)
+            last_seen = analysis.get("last_seen")
+            confidence = analysis.get("confidence", 0.9)
+            desc = analysis.get("detailed_description", "")
+            
+            # Map person detections to Speaker
+            if yolo_class == "person" or element_type == "person":
+                pa = analysis.get("person_attributes", {})
+                if pa and pa.get("present", True):
+                    speakers.append(ExtractedSpeaker(
+                        description=desc,
+                        gender=pa.get("gender"),
+                        age_range=pa.get("age_range"),
+                        appearance=analysis.get("marketing_significance", ""),
+                        role=pa.get("role_in_ad"),
+                        clothing_color=pa.get("clothing_color"),
+                        clothing_type=pa.get("clothing_type"),
+                        clothing_description=pa.get("clothing_type", ""),
+                        expression_detail=pa.get("expression"),
+                        timestamp_start=first_seen,
+                        timestamp_end=last_seen,
+                        confidence=confidence,
+                    ))
+            
+            # Map product/object detections to Object
+            if element_type in ("product", "object", "brand_element", "prop") or (
+                yolo_class not in ("person", "") and element_type != "person"
+            ):
+                oa = analysis.get("object_attributes", {})
+                bs = analysis.get("brand_signals", {})
+                va = analysis.get("visual_attributes", {})
+                
+                objects.append(ExtractedObject(
+                    description=desc,
+                    object_type=element_type or yolo_class,
+                    brand=bs.get("brand_name"),
+                    context=analysis.get("marketing_significance", ""),
+                    color=(va.get("dominant_colors", [None])[0]
+                           if va.get("dominant_colors") else None),
+                    material=oa.get("material"),
+                    size=oa.get("size_estimate"),
+                    prominence=analysis.get("yolo_class", ""),
+                    position=analysis.get("relative_position", ""),
+                    timestamp_start=first_seen,
+                    timestamp_end=last_seen,
+                    confidence=confidence,
+                ))
+            
+            # Map text overlays to Hooks or CTAs
+            tc = analysis.get("text_content", {})
+            if tc and tc.get("has_text") and tc.get("text_value"):
+                text_type = tc.get("text_type", "")
+                
+                if text_type in ("CTA", "cta"):
+                    ctas.append(ExtractedCTA(
+                        description=desc,
+                        text_content=tc.get("text_value"),
+                        cta_type="text_overlay",
+                        urgency_level="medium",
+                        timestamp_start=first_seen,
+                        timestamp_end=last_seen,
+                        confidence=confidence,
+                    ))
+                elif text_type in ("headline", "subtitle", "hashtag"):
+                    hooks.append(ExtractedHook(
+                        description=desc,
+                        hook_type="statement",
+                        text_content=tc.get("text_value"),
+                        timestamp_start=first_seen,
+                        timestamp_end=last_seen,
+                        confidence=confidence,
+                    ))
+        
+        # Extract video-level fields from summary
+        overall_summary = video_summary.get("overall_summary", "YOLO-enhanced video analysis")
+        target_audience = video_summary.get("target_audience")
+        marketing_angle = video_summary.get("marketing_angle")
+        
+        # Create scenario from narrative structure
+        narrative = video_summary.get("narrative_structure", {})
+        if narrative:
+            scenarios.append(ExtractedScenario(
+                description=(
+                    f"Opening: {narrative.get('opening', 'N/A')}. "
+                    f"Middle: {narrative.get('middle', 'N/A')}. "
+                    f"Closing: {narrative.get('closing', 'N/A')}."
+                ),
+                narrative_type=marketing_angle,
+                timestamp_start=0.0,
+                confidence=0.85,
+            ))
+        
+        # Create context from visual strategy
+        vis = video_summary.get("visual_strategy", {})
+        if vis:
+            contexts.append(ExtractedContext(
+                description=(
+                    f"Visual style: {vis.get('composition_style', 'unknown')}. "
+                    f"Complexity: {vis.get('visual_complexity', 'unknown')}."
+                ),
+                color_scheme=", ".join(vis.get("color_palette", [])),
+                timestamp_start=0.0,
+                confidence=0.8,
+            ))
+        
+        return ExtractedAssets(
+            hooks=hooks,
+            speakers=speakers,
+            objects=objects,
+            scenarios=scenarios,
+            contexts=contexts,
+            ctas=ctas,
+            emotions=emotions,
+            overall_summary=overall_summary,
+            target_audience=target_audience,
+            marketing_angle=marketing_angle,
+        )
+    
+    def _parse_json_safe(self, text: str) -> Optional[Dict[str, Any]]:
+        """Safely parse JSON from LLM response."""
+        try:
+            text = text.strip()
+            if text.startswith("```json"):
+                text = text[7:]
+            if text.startswith("```"):
+                text = text[3:]
+            if text.endswith("```"):
+                text = text[:-3]
+            
+            data = json.loads(text)
+            if isinstance(data, list) and data:
+                data = data[0]
+            return data
+        except (json.JSONDecodeError, IndexError) as e:
+            logger.warning(f"Failed to parse JSON: {e}")
+            return None
 
 
 # Singleton instance
@@ -971,4 +1487,3 @@ def get_vision_analyzer() -> VisionAnalyzer:
     if _vision_analyzer is None:
         _vision_analyzer = VisionAnalyzer()
     return _vision_analyzer
-

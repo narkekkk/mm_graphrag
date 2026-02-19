@@ -166,6 +166,36 @@ Key environment variables:
 
 See `.env.example` for full configuration options.
 
+### Paper-Mode Rollout Controls
+
+The runtime now supports phased cutover to paper-style MMGraphRAG for creative analytics:
+
+- `INGESTION_PIPELINE_MODE=legacy|dual|paper`
+- `MM_INDEXING_MODE=paper_v1`
+- `MM_GENERATION_MODE=paper_hybrid_v1`
+
+Default rollout is `dual`, with `paper` as the target steady-state mode.
+
+### New MMKG Analytics Endpoints
+
+- `GET /api/v1/analytics/mmkg/alignment`
+- `GET /api/v1/analytics/mmkg/patterns`
+- `GET /api/v1/analytics/mmkg/modal-contribution`
+
+Also supported:
+
+- `GET /api/v1/analytics/overview?mode=legacy|paper`
+- `POST /api/v1/graph/query?mode=auto|legacy|paper`
+
+### Backfill / Reindex Script
+
+For migrating already-processed creatives to paper MMKG:
+
+```bash
+python3 scripts/reindex_paper_mmkg.py --limit 100
+python3 scripts/reindex_paper_mmkg.py --creative-id <creative_uuid>
+```
+
 ## Running Tests
 
 ```bash

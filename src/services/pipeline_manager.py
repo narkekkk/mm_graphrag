@@ -352,6 +352,38 @@ class PipelineManager:
                     results[ptype.value] = {"error": str(e)}
         
         return results
+
+    async def build_paper_mmkg(
+        self,
+        creative_id: str,
+        extracted_assets: ExtractedAssets,
+        visual_data: Optional[bytes] = None,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """
+        Build canonical paper-style MMKG.
+
+        This is the primary ingestion path for `ingestion_pipeline_mode=paper`
+        and can be used in `dual` mode alongside legacy GraphRAG graph building.
+        """
+        pipeline = self._get_pipeline(PipelineType.MM_GRAPH_RAG)
+
+        build_fn = getattr(pipeline, "build_paper_mmkg", None)
+        if callable(build_fn):
+            return await build_fn(
+                creative_id=creative_id,
+                extracted_assets=extracted_assets,
+                visual_data=visual_data,
+                **kwargs,
+            )
+
+        # Backward-compatible fallback while rolling out
+        return await pipeline.build_knowledge_graph(
+            creative_id=creative_id,
+            extracted_assets=extracted_assets,
+            visual_data=visual_data,
+            **kwargs,
+        )
     
     def get_metrics_summary(self) -> Dict[str, Any]:
         """Get aggregated metrics from all pipeline runs."""
@@ -399,4 +431,3 @@ def get_pipeline_manager() -> PipelineManager:
     if _pipeline_manager is None:
         _pipeline_manager = PipelineManager()
     return _pipeline_manager
-

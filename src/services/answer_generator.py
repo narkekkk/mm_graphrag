@@ -57,6 +57,7 @@ GROUNDED_ANSWER_PROMPT = """You are a marketing analyst answering questions abou
 3. Cite specific sources using [Source: X] format
 4. Be specific and actionable
 5. Never make up or infer information not in the context
+6. When the question asks "in which creatives" or similar, list ALL matching creatives with their IDs and file names from the context. Do NOT limit to just one example.
 
 ## User Question:
 {question}

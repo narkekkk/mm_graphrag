@@ -147,6 +147,10 @@ class Creative(Base):
         nullable=False,
     )
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pipeline_version: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    mmkg_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    mmkg_indexed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    mmkg_quality_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
@@ -245,4 +249,3 @@ class TaxonomySuggestion(Base):
         default=datetime.utcnow,
         nullable=False,
     )
-

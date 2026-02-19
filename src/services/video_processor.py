@@ -8,6 +8,7 @@ This module provides unified frame extraction for the entire pipeline:
 """
 
 import base64
+import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,11 +16,14 @@ from typing import List, Optional, Tuple, Dict, Any
 
 import cv2
 import numpy as np
+from openai import OpenAI
 import structlog
 
+from src.core.config import get_settings
 from src.services.storage import get_storage_service
 
 logger = structlog.get_logger()
+settings = get_settings()
 
 
 @dataclass
@@ -327,15 +331,93 @@ class VideoProcessor:
         
         return frame
     
-    async def extract_audio_transcript(self, video_data: bytes) -> Optional[str]:
+    async def extract_audio_transcript(self, video_data: bytes) -> Optional[Dict[str, Any]]:
         """
-        Extract audio and transcribe it (placeholder for future implementation).
-        
-        This would integrate with a speech-to-text service like Whisper.
+        Extract audio and transcribe using OpenAI audio transcription API.
+
+        Returns:
+            Dict payload with transcript text and optional timestamped segments.
         """
-        # TODO: Implement audio transcription
-        logger.warning("Audio transcription not yet implemented")
-        return None
+        if not settings.asr_enabled:
+            return None
+        if not settings.openai_api_key:
+            logger.info("ASR enabled but OPENAI_API_KEY is missing; skipping transcript extraction")
+            return None
+
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as video_tmp:
+            video_tmp.write(video_data)
+            video_path = video_tmp.name
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as audio_tmp:
+            audio_path = audio_tmp.name
+
+        try:
+            extract_cmd = [
+                "ffmpeg",
+                "-y",
+                "-i",
+                video_path,
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "wav",
+                audio_path,
+            ]
+            extract_proc = subprocess.run(
+                extract_cmd,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if extract_proc.returncode != 0:
+                logger.warning("Audio extraction failed: %s", extract_proc.stderr[:400])
+                return None
+
+            client = OpenAI(api_key=settings.openai_api_key)
+            with open(audio_path, "rb") as audio_file:
+                response = client.audio.transcriptions.create(
+                    model=settings.asr_model,
+                    file=audio_file,
+                    response_format="verbose_json",
+                )
+
+            if hasattr(response, "model_dump"):
+                payload = response.model_dump()
+            elif isinstance(response, dict):
+                payload = response
+            else:
+                payload = {"text": getattr(response, "text", "")}
+
+            transcript = (payload.get("text") or "").strip()
+            if not transcript:
+                return None
+
+            segments = []
+            for segment in payload.get("segments", []) or []:
+                text = (segment.get("text") or "").strip()
+                if not text:
+                    continue
+                segments.append({
+                    "start": segment.get("start"),
+                    "end": segment.get("end"),
+                    "text": text,
+                    "confidence": segment.get("avg_logprob"),
+                })
+
+            return {
+                "text": transcript,
+                "segments": segments,
+                "language": payload.get("language"),
+                "model": settings.asr_model,
+            }
+        except Exception as exc:
+            logger.warning("ASR transcription failed: %s", exc)
+            return None
+        finally:
+            Path(video_path).unlink(missing_ok=True)
+            Path(audio_path).unlink(missing_ok=True)
     
     # =========================================================================
     # UNIFIED FRAME EXTRACTION METHODS
@@ -658,4 +740,3 @@ def extract_uniform_frames(video_data: bytes, num_frames: int = 5, **kwargs) -> 
 def extract_asset_frames(video_data: bytes, assets: List[Dict[str, Any]], **kwargs) -> List[AssetFrame]:
     """Extract frames linked to assets."""
     return get_video_processor().extract_asset_frames(video_data, assets, **kwargs)
-

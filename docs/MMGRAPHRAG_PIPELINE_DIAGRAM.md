@@ -1,5 +1,7 @@
 # 🎯 MMGraphRAG Full Pipeline Visualization
 
+> Runtime update (2026-02-18): production pipeline now supports paper-style ingestion/query cutover for creative-domain inputs (`video/image`) with `legacy|dual|paper` routing.
+
 ## 📥 INGESTION PIPELINE (Загрузка креатива)
 
 ```mermaid
@@ -409,5 +411,4 @@ sequenceDiagram
 | 📍 | Local (node level) |
 | ⚡ | Fast/optimized |
 | 📎 | Citation/source |
-
 

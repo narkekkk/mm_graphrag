@@ -7,11 +7,24 @@ from unittest.mock import patch, MagicMock, AsyncMock
 class TestVisionAnalyzer:
     """Tests for the vision analyzer service."""
 
+    @staticmethod
+    def _make_response(text: str) -> MagicMock:
+        """Build a mock response matching google.genai format."""
+        part = MagicMock()
+        part.text = text
+        content = MagicMock()
+        content.parts = [part]
+        candidate = MagicMock()
+        candidate.content = content
+        response = MagicMock()
+        response.candidates = [candidate]
+        response.text = text
+        return response
+
     @pytest.fixture
     def mock_genai(self):
-        """Mock Google Generative AI."""
-        with patch("src.services.vision_analyzer.genai") as mock:
-            mock.GenerativeModel.return_value.generate_content.return_value.text = """
+        """Mock Google Generative AI (new google.genai API)."""
+        valid_json = """
             {
                 "hooks": [{"description": "Test hook", "hook_type": "question", "confidence": 0.9}],
                 "speakers": [],
@@ -24,8 +37,12 @@ class TestVisionAnalyzer:
                 "target_audience": "General",
                 "marketing_angle": "curiosity"
             }
-            """
-            yield mock
+        """
+        with patch("src.services.vision_analyzer.genai") as mock:
+            mock_client = MagicMock()
+            mock.Client.return_value = mock_client
+            mock_client.models.generate_content.return_value = self._make_response(valid_json)
+            yield mock, mock_client
 
     @pytest.mark.asyncio
     async def test_analyze_image_returns_extracted_assets(self, mock_genai):
@@ -43,14 +60,14 @@ class TestVisionAnalyzer:
     @pytest.mark.asyncio
     async def test_analyze_image_handles_invalid_json(self, mock_genai):
         """Test graceful handling of invalid JSON response."""
-        mock_genai.GenerativeModel.return_value.generate_content.return_value.text = "not valid json"
+        _, mock_client = mock_genai
+        mock_client.models.generate_content.return_value = self._make_response("not valid json")
 
         from src.services.vision_analyzer import VisionAnalyzer
 
         analyzer = VisionAnalyzer()
         result = await analyzer.analyze_image(b"fake image data", "image/jpeg")
 
-        # Should return empty result instead of crashing
         assert result is not None
         assert "Failed to parse" in result.overall_summary
 
@@ -159,19 +176,26 @@ class TestEmbedder:
     """Tests for the embedding service."""
 
     @pytest.fixture
-    def mock_genai_embed(self):
-        """Mock Google Generative AI embedding."""
-        with patch("src.services.embedder.genai") as mock:
-            mock.embed_content.return_value = {"embedding": [0.1] * 768}
-            yield mock
+    def mock_openai(self):
+        """Mock OpenAI embeddings client."""
+        with patch("src.services.embedder.OpenAI") as mock_cls, \
+             patch("src.services.embedder.get_qdrant_client"):
+            mock_client = MagicMock()
+            mock_cls.return_value = mock_client
+            embedding_obj = MagicMock()
+            embedding_obj.embedding = [0.1] * 768
+            response = MagicMock()
+            response.data = [embedding_obj]
+            mock_client.embeddings.create.return_value = response
+            yield mock_client
 
     @pytest.mark.asyncio
-    async def test_embed_text(self, mock_genai_embed):
+    async def test_embed_text(self, mock_openai):
         """Test embedding text returns correct dimensions."""
         from src.services.embedder import EmbeddingService
 
         service = EmbeddingService()
-        embedding = await service.embed_text("test text")
+        embedding = await service.generate_embedding("test text")
 
         assert embedding is not None
         assert len(embedding) == 768
@@ -230,13 +254,14 @@ class TestCache:
 
     @pytest.fixture
     def mock_redis(self):
-        """Mock Redis client."""
+        """Mock Redis client via from_url."""
         with patch("src.services.cache.redis") as mock:
             client = MagicMock()
+            client.ping = MagicMock()
             client.get = MagicMock(return_value=None)
-            client.set = MagicMock()
+            client.setex = MagicMock()
             client.delete = MagicMock()
-            mock.Redis.return_value = client
+            mock.from_url.return_value = client
             yield client
 
     def test_cache_get_miss(self, mock_redis):
@@ -244,19 +269,18 @@ class TestCache:
         from src.services.cache import RedisCache
 
         cache = RedisCache()
-        result = cache.get("nonexistent_key")
+        result = cache.get_query_result("nonexistent question")
         assert result is None
 
     def test_cache_set_and_get(self, mock_redis):
         """Test cache set and get."""
-        import json
+        import pickle
         from src.services.cache import RedisCache
 
         cache = RedisCache()
 
-        # Set up mock to return cached value
         test_value = {"key": "value"}
-        mock_redis.get.return_value = json.dumps(test_value)
+        mock_redis.get.return_value = pickle.dumps(test_value)
 
-        result = cache.get("test_key")
+        result = cache.get_query_result("test question")
         assert result == test_value

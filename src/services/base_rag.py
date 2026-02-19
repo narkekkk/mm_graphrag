@@ -26,6 +26,11 @@ class QueryMetrics:
     context_chunks_retrieved: int = 0
     modalities_used: List[str] = field(default_factory=list)
     confidence_score: float = 0.0
+    answer_grounding_score: float = 0.0
+    block_link_rate: float = 0.0
+    cmel_alignment_rate: float = 0.0
+    multimodal_evidence_usage: float = 0.0
+    paper_fallback_rate: float = 0.0
     reasoning_path: Optional[List[str]] = None
     
     def to_dict(self) -> Dict[str, Any]:
@@ -38,6 +43,11 @@ class QueryMetrics:
             "context_chunks_retrieved": self.context_chunks_retrieved,
             "modalities_used": self.modalities_used,
             "confidence_score": self.confidence_score,
+            "answer_grounding_score": self.answer_grounding_score,
+            "block_link_rate": self.block_link_rate,
+            "cmel_alignment_rate": self.cmel_alignment_rate,
+            "multimodal_evidence_usage": self.multimodal_evidence_usage,
+            "paper_fallback_rate": self.paper_fallback_rate,
             "reasoning_path": self.reasoning_path,
         }
 
@@ -48,7 +58,7 @@ class QueryResult(BaseModel):
     success: bool
     pipeline_type: str
     result_count: int = 0
-    raw_results: Optional[List[Dict]] = None
+    raw_results: Optional[Any] = None
     reasoning_path: Optional[List[str]] = None
     visual_context: Optional[List[Dict]] = None  # For MMGraphRAG
     metrics: Optional[Dict] = None
@@ -156,4 +166,3 @@ class PipelineComparison(BaseModel):
     graph_rag_unique_insights: List[str] = []
     mm_graph_rag_unique_insights: List[str] = []
     visual_context_contribution: Optional[str] = None
-

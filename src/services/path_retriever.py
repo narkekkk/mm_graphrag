@@ -242,6 +242,16 @@ class PathRetriever:
             ("Creative", "CTA"),
             ("SceneNode", "TextNode"),
         ]
+        if (settings.mm_indexing_mode or "").lower().startswith("paper"):
+            important_paths.extend([
+                ("Creative", "TextEntity"),
+                ("Creative", "ImageEntity"),
+                ("FeatureBlock", "ImageEntity"),
+                ("ImageEntity", "TextEntity"),
+                ("ImageEntity", "MMEntity"),
+                ("TextEntity", "MMEntity"),
+                ("ImageGlobal", "Creative"),
+            ])
 
         remaining = max_paths - len(paths)
         per_pattern = max(5, remaining // len(important_paths))
@@ -320,7 +330,10 @@ class PathRetriever:
             type(r) STARTS WITH 'CROSS_MODAL_REINFORCES' OR
             type(r) STARTS WITH 'CROSS_MODAL_DEMONSTRATES' OR
             type(r) = 'EVOKES' OR
-            type(r) CONTAINS 'AMPLIF'
+            type(r) CONTAINS 'AMPLIF' OR
+            type(r) = 'ALIGNED_TO' OR
+            type(r) = 'MERGED_AS' OR
+            type(r) = 'REFERS_TO'
         )
         RETURN path
         LIMIT 20

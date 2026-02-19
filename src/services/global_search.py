@@ -28,7 +28,7 @@ genai.configure(api_key=settings.google_api_key)
 
 
 # Qdrant collection for community summaries
-COMMUNITY_COLLECTION_NAME = "community_summaries"
+COMMUNITY_COLLECTION_NAME = settings.qdrant_community_collection_name
 
 
 @dataclass

@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     qdrant_host: str = "localhost"
     qdrant_port: int = 6333
     qdrant_collection_name: str = "creative_assets"
+    qdrant_mmkg_collection_name: str = "mmkg_entities"
+    qdrant_community_collection_name: str = "community_summaries"
     
     # Redis
     redis_host: str = "localhost"
@@ -108,9 +110,27 @@ class Settings(BaseSettings):
     vision_model: str = "gemini-3-flash-preview"  # Gemini 3 Flash Preview (latest, fast)
     normalizer_model: str = "gemini-3-flash-preview"  # Gemini 3 Flash Preview (latest, fast)
     embedding_model: str = "text-embedding-3-large"  # OpenAI embedding model (3072 dims)
-    
+
+    # Pipeline rollout controls
+    ingestion_pipeline_mode: str = "dual"  # legacy|dual|paper
+    mm_indexing_mode: str = "paper_v1"
+    mm_generation_mode: str = "paper_hybrid_v1"
+    paper_query_auto_policy: str = "prefer_paper_when_mmkg_indexed"  # prefer_paper_when_mmkg_indexed|legacy_first|paper_first
+    paper_block_link_threshold: float = 0.55
+    paper_relation_min_conf: float = 0.35
+    img2graph_yolo_segmentation: bool = True
+    text2kg_llm_extraction: bool = True
+    img2graph_llm_relations: bool = True
+    img2graph_llm_block_descriptions: bool = True
+    img2graph_llm_block_scoring: bool = True
+    cmel_text_first_clustering: bool = True
+
     # Embedding
     embedding_dimension: int = 3072  # text-embedding-3-large supports up to 3072
+
+    # ASR / transcript
+    asr_enabled: bool = True
+    asr_model: str = "gpt-4o-mini-transcribe"
     
     # Video analysis mode
     use_full_video_mode: bool = True  # If True, upload full video to Gemini (slower but more accurate)
@@ -119,6 +139,16 @@ class Settings(BaseSettings):
     # Frame extraction (only used when use_full_video_mode=False)
     frame_extraction_interval: float = 2.0  # Extract a frame every 2 seconds (reduces API load)
     
+    # YOLOv8 Detection
+    yolo_enabled: bool = True  # Enable YOLO pre-detection before LLM analysis
+    yolo_model: str = "yolov8m.pt"  # Model: yolov8n.pt (fast), yolov8s.pt, yolov8m.pt (balanced), yolov8l.pt (accurate)
+    yolo_confidence: float = 0.35  # Detection confidence threshold
+    yolo_frame_interval: float = 1.0  # Extract a frame every N seconds for YOLO
+    yolo_max_frames: int = 30  # Maximum frames to process with YOLO
+    yolo_crop_padding: float = 0.15  # Padding around crops (15% on each side)
+    yolo_marketing_only: bool = True  # Only detect marketing-relevant COCO classes
+    yolo_max_crops_per_frame: int = 10  # Limit crops per frame to control API costs
+
     # Neo4j
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
@@ -129,4 +159,3 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Get cached settings instance."""
     return Settings()
-

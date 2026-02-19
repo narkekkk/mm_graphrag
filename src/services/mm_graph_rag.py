@@ -2,15 +2,12 @@
 MMGraphRAG - Multimodal Graph RAG implementation.
 
 Based on the MMGraphRAG paper (arxiv 2507.20804), this implements:
-1. Scene Graph extraction from visual content
-2. Visual knowledge graph construction with scene nodes
-3. Path-based reasoning for answer generation
-4. Hierarchical community detection and summarization
-5. Hybrid search (global + local)
-6. Grounded answer generation with citations
-7. Query tracing and observability
-
-Note: Text nodes are intentionally excluded - this pipeline focuses on visual analysis only.
+1. Paper-style indexing (creative preprocessor + Text2KG + Img2Graph 5-step)
+2. Cross-modal fusion with enhanced CMEL
+3. Hybrid-granularity retrieval
+4. Hybrid generation (paper-style LLM+MLLM orchestration)
+5. Path/community extension layers
+6. Query tracing and observability
 """
 
 import asyncio
@@ -36,7 +33,6 @@ from src.services.base_rag import (
     BaseRAGPipeline,
     PipelineType,
     QueryResult,
-    QueryMetrics,
 )
 from src.services.text_to_cypher import get_text_to_cypher_service, TextToCypherService
 from src.models.asset import ExtractedAssets
@@ -55,6 +51,13 @@ from src.services.query_tracer import get_query_tracer, QueryTracer, TraceStepTy
 from src.services.cache import get_cache, RedisCache
 from src.services.asset_linker import get_asset_linker, AssetLinker
 from src.services.cross_modal_linker import get_cross_modal_linker, CrossModalLinker
+from src.services.creative_preprocessor import (
+    CreativePreprocessor,
+    get_creative_preprocessor,
+)
+from src.services.text2kg_builder import Text2KGBuilder, get_text2kg_builder
+from src.services.img2graph_builder import Img2GraphBuilder, get_img2graph_builder
+from src.services.mm_hybrid_generator import MMHybridGenerator, get_mm_hybrid_generator
 from src.models.semantic_graph import CMELResult, GlobalEntity
 
 settings = get_settings()
@@ -180,8 +183,12 @@ class MMGraphRAGService(BaseRAGPipeline):
         path_interpreter: Optional[PathInterpreter] = None,
         context_aggregator: Optional[ContextAggregator] = None,
         answer_generator: Optional[GroundedAnswerGenerator] = None,
+        mm_hybrid_generator: Optional[MMHybridGenerator] = None,
         query_tracer: Optional[QueryTracer] = None,
         cache: Optional[RedisCache] = None,
+        creative_preprocessor: Optional[CreativePreprocessor] = None,
+        text2kg_builder: Optional[Text2KGBuilder] = None,
+        img2graph_builder: Optional[Img2GraphBuilder] = None,
     ):
         self._neo4j = get_neo4j_client()
         self._qdrant = get_qdrant_client()
@@ -197,8 +204,12 @@ class MMGraphRAGService(BaseRAGPipeline):
         self._path_interpreter = path_interpreter
         self._context_aggregator = context_aggregator
         self._answer_generator = answer_generator
+        self._mm_hybrid_generator = mm_hybrid_generator
         self._query_tracer = query_tracer
         self._cache = cache
+        self._creative_preprocessor = creative_preprocessor
+        self._text2kg_builder = text2kg_builder
+        self._img2graph_builder = img2graph_builder
     
     def _get_question_analyzer(self) -> QuestionAnalyzer:
         if self._question_analyzer is None:
@@ -239,6 +250,26 @@ class MMGraphRAGService(BaseRAGPipeline):
         if self._answer_generator is None:
             self._answer_generator = get_answer_generator()
         return self._answer_generator
+
+    def _get_mm_hybrid_generator(self) -> MMHybridGenerator:
+        if self._mm_hybrid_generator is None:
+            self._mm_hybrid_generator = get_mm_hybrid_generator()
+        return self._mm_hybrid_generator
+
+    def _get_creative_preprocessor(self) -> CreativePreprocessor:
+        if self._creative_preprocessor is None:
+            self._creative_preprocessor = get_creative_preprocessor()
+        return self._creative_preprocessor
+
+    def _get_text2kg_builder(self) -> Text2KGBuilder:
+        if self._text2kg_builder is None:
+            self._text2kg_builder = get_text2kg_builder()
+        return self._text2kg_builder
+
+    def _get_img2graph_builder(self) -> Img2GraphBuilder:
+        if self._img2graph_builder is None:
+            self._img2graph_builder = get_img2graph_builder()
+        return self._img2graph_builder
     
     def _get_query_tracer(self) -> QueryTracer:
         if self._query_tracer is None:
@@ -403,6 +434,315 @@ class MMGraphRAGService(BaseRAGPipeline):
     # KNOWLEDGE GRAPH CONSTRUCTION
     # ========================================================================
     
+    async def build_paper_mmkg(
+        self,
+        creative_id: str,
+        extracted_assets: ExtractedAssets,
+        visual_data: Optional[bytes] = None,
+        mime_type: str = "image/jpeg",
+        file_name: str = "",
+        media_type: str = "video",
+        source: str = "upload",
+        competitor_id: Optional[str] = None,
+        competitor_name: Optional[str] = None,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """
+        Canonical paper-style ingestion entrypoint.
+
+        Flow:
+        1. Creative preprocessing (text chunks + feature blocks)
+        2. Text2KG
+        3. Img2Graph (5-step adapted flow)
+        4. Enhanced CMEL + fusion
+        5. Store MMKG to Neo4j + entity vectors to Qdrant
+        """
+        logger.info("Building paper MMKG for creative %s", creative_id)
+
+        self._create_creative_node(
+            creative_id=creative_id,
+            file_name=file_name,
+            media_type=media_type,
+            source=source,
+            competitor_id=competitor_id,
+            competitor_name=competitor_name,
+        )
+
+        preprocessor = self._get_creative_preprocessor()
+        text2kg = self._get_text2kg_builder()
+        img2graph = self._get_img2graph_builder()
+        linker = self._get_cross_modal_linker()
+
+        preprocessed = await preprocessor.preprocess(
+            creative_id=creative_id,
+            extracted_assets=extracted_assets,
+            visual_data=visual_data,
+            mime_type=mime_type,
+        )
+
+        text_kg = await text2kg.build(
+            creative_id=creative_id,
+            text_chunks=preprocessed.text_chunks,
+            extracted_assets=extracted_assets,
+        )
+
+        image_kg = await img2graph.build(
+            creative_id=creative_id,
+            feature_blocks=preprocessed.feature_blocks,
+            extracted_assets=extracted_assets,
+        )
+
+        scene_nodes_for_cmel = []
+        for entity in image_kg.get("entities", []):
+            attrs = dict(entity.get("attributes", {}))
+            if "description" not in attrs and entity.get("description"):
+                attrs["description"] = entity["description"]
+            scene_nodes_for_cmel.append({
+                "id": entity["id"],
+                "type": entity.get("type", "object"),
+                "label": entity.get("label", ""),
+                "attributes": attrs,
+            })
+
+        text_nodes_for_cmel = [
+            {
+                "id": entity["id"],
+                "type": entity.get("type", "text"),
+                "content": entity.get("description", ""),
+            }
+            for entity in text_kg.get("entities", [])
+        ]
+
+        relation_mapping = {
+            "LOCATED_IN": "LOCATED_IN",
+            "NEXT_TO": "NEXT_TO",
+            "IN_FRONT_OF": "IN_FRONT_OF",
+            "ABOVE": "ABOVE",
+            "BELOW": "BELOW",
+            "HOLDS": "HOLDS",
+            "USES": "USES",
+            "POINTS_TO": "POINTS_TO",
+            "LOOKS_AT": "LOOKS_AT",
+            "WEARS": "WEARS",
+            "SPEAKS_ABOUT": "SPEAKS_ABOUT",
+            "DEMONSTRATES": "DEMONSTRATES",
+            "PROMOTES": "PROMOTES",
+            "EVOKES": "EVOKES",
+            "LEADS_TO": "LEADS_TO",
+            "FOLLOWS": "APPEARS_AFTER",
+            "SUPPORTED_BY": "DEMONSTRATES",
+            "APPEARS_BEFORE": "APPEARS_BEFORE",
+            "APPEARS_AFTER": "APPEARS_AFTER",
+            "APPEARS_WITH": "APPEARS_WITH",
+            "BELONGS_TO_BRAND": "BELONGS_TO_BRAND",
+            "SHOWS_LOGO": "SHOWS_LOGO",
+        }
+
+        # CMEL candidate generation should be text-graph-structure guided first.
+        cmel_edges: List[GraphEdge] = []
+        for rel in text_kg.get("relations", []):
+            rel_type = relation_mapping.get((rel.get("relation") or "").upper(), "APPEARS_WITH")
+            cmel_edges.append(GraphEdge(
+                source=rel.get("source", ""),
+                target=rel.get("target", ""),
+                relation=rel_type,
+                weight=rel.get("weight", 1.0),
+                description=rel.get("description"),
+            ))
+        # Keep image relations as secondary signal.
+        for rel in image_kg.get("relations", []):
+            rel_type = relation_mapping.get((rel.get("relation") or "").upper(), "APPEARS_WITH")
+            cmel_edges.append(GraphEdge(
+                source=rel.get("source", ""),
+                target=rel.get("target", ""),
+                relation=rel_type,
+                weight=rel.get("weight", 1.0),
+                description=rel.get("description"),
+            ))
+
+        cmel_result = await linker.link_creative_enhanced(
+            creative_id=creative_id,
+            scene_nodes=scene_nodes_for_cmel,
+            text_nodes=text_nodes_for_cmel,
+            existing_relations=cmel_edges,
+            context_chunks="\n".join(chunk.text for chunk in preprocessed.text_chunks),
+            scene_metadata=image_kg.get("global_entity"),
+        )
+
+        aligned_pairs = []
+        for visual_id, text_id in cmel_result.aligned_pairs:
+            mm_entity_id = f"mm_{creative_id}_{visual_id}_{text_id}"
+            aligned_pairs.append({
+                "visual_id": visual_id,
+                "text_id": text_id,
+                "score": cmel_result.get_alignment_score(visual_id, text_id),
+                "mm_entity_id": mm_entity_id,
+            })
+
+        canonical_global_entity = image_kg.get("global_entity")
+        if cmel_result.global_entity:
+            canonical_global_entity = {
+                "id": cmel_result.global_entity.id,
+                "scene_description": cmel_result.global_entity.scene_description,
+                "main_subject": cmel_result.global_entity.main_subject,
+                "scene_type": cmel_result.global_entity.scene_type,
+                "mood": cmel_result.global_entity.mood,
+                "visual_style": cmel_result.global_entity.visual_style,
+                "dominant_colors": cmel_result.global_entity.dominant_colors,
+                "local_entity_ids": cmel_result.global_entity.local_entity_ids,
+                "aligned_text_entity_id": cmel_result.global_entity.aligned_text_entity_id,
+                "alignment_confidence": cmel_result.global_entity.alignment_confidence,
+                "source": "cmel_global_entity",
+            }
+        elif canonical_global_entity:
+            canonical_global_entity = {
+                **canonical_global_entity,
+                "source": "img2graph_fallback",
+            }
+
+        save_stats = self._neo4j.save_paper_mmkg(
+            creative_id=creative_id,
+            text_entities=text_kg.get("entities", []),
+            text_relations=text_kg.get("relations", []),
+            image_entities=image_kg.get("entities", []),
+            image_relations=image_kg.get("relations", []),
+            feature_blocks=image_kg.get("feature_blocks", []),
+            block_links=image_kg.get("block_links", []),
+            global_entity=canonical_global_entity,
+            aligned_pairs=aligned_pairs,
+            enhanced_entities=cmel_result.enhanced_entities,
+        )
+
+        await self._embed_mmkg_entities(
+            creative_id=creative_id,
+            text_entities=text_kg.get("entities", []),
+            image_entities=image_kg.get("entities", []),
+            global_entity=canonical_global_entity,
+            aligned_pairs=aligned_pairs,
+            feature_blocks=image_kg.get("feature_blocks", []),
+        )
+
+        # Keep extension layers enabled
+        asyncio.create_task(self._trigger_incremental_update(creative_id))
+
+        block_links = image_kg.get("block_links", [])
+        feature_blocks = image_kg.get("feature_blocks", [])
+        block_link_rate = (
+            len(block_links) / max(1, len(feature_blocks))
+            if feature_blocks else 0.0
+        )
+        alignment_rate = len(cmel_result.aligned_pairs) / max(1, len(image_kg.get("entities", [])))
+        mmkg_quality_score = min(
+            1.0,
+            (0.65 * alignment_rate) + (0.35 * block_link_rate),
+        )
+        multimodal_evidence_usage = min(1.0, len(block_links) / max(1, len(image_kg.get("entities", []))))
+
+        return {
+            "pipeline": "paper_mmkg",
+            "creative_id": creative_id,
+            "text_entities": save_stats.get("text_entities", 0),
+            "image_entities": save_stats.get("image_entities", 0),
+            "feature_blocks": save_stats.get("feature_blocks", 0),
+            "text_relations": save_stats.get("text_relations", 0),
+            "image_relations": save_stats.get("image_relations", 0),
+            "cmel_aligned": len(cmel_result.aligned_pairs),
+            "cmel_enhanced": len(cmel_result.enhanced_entities),
+            "mm_entities": save_stats.get("mm_entities", 0),
+            "has_global_entity": cmel_result.global_entity is not None,
+            "block_entity_scores_count": len(image_kg.get("block_entity_scores", [])),
+            "relation_evidences_count": len(image_kg.get("relation_evidences", [])),
+            "global_entity_source": image_kg.get("global_entity_source"),
+            "block_link_rate": block_link_rate,
+            "cmel_alignment_rate": alignment_rate,
+            "multimodal_evidence_usage": multimodal_evidence_usage,
+            "paper_fallback_rate": 0.0 if cmel_result.global_entity else 1.0,
+            "mmkg_quality_score": mmkg_quality_score,
+        }
+
+    async def _embed_mmkg_entities(
+        self,
+        creative_id: str,
+        text_entities: List[Dict[str, Any]],
+        image_entities: List[Dict[str, Any]],
+        global_entity: Optional[Dict[str, Any]] = None,
+        aligned_pairs: Optional[List[Dict[str, Any]]] = None,
+        feature_blocks: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        """Embed paper MMKG entities into dedicated Qdrant collection."""
+        try:
+            from src.services.embedder import get_embedding_service
+            embedder = get_embedding_service()
+
+            points = []
+            all_entities: list[tuple[str, dict]] = []
+            all_entities.extend(("text", e) for e in text_entities)
+            all_entities.extend(("image", e) for e in image_entities)
+            if global_entity:
+                all_entities.append(("global", global_entity))
+
+            # MMEntities from aligned pairs
+            for pair in (aligned_pairs or []):
+                mm_id = pair.get("mm_entity_id", "")
+                visual_id = pair.get("visual_id", "")
+                text_id = pair.get("text_id", "")
+                v_label = next(
+                    (e.get("label", "") for e in image_entities if e.get("id") == visual_id),
+                    visual_id,
+                )
+                t_label = next(
+                    (e.get("name", "") or e.get("label", "") for e in text_entities if e.get("id") == text_id),
+                    text_id,
+                )
+                all_entities.append(("mm_entity", {
+                    "id": mm_id,
+                    "label": f"{v_label} / {t_label}",
+                    "description": f"Fused entity: visual '{v_label}' aligned with text '{t_label}' (score={pair.get('score', 0):.2f})",
+                    "type": "mm_entity",
+                }))
+
+            # Feature blocks
+            for block in (feature_blocks or []):
+                all_entities.append(("feature_block", {
+                    "id": block.get("id", ""),
+                    "label": block.get("label", ""),
+                    "description": block.get("description", ""),
+                    "type": block.get("block_type", "segment"),
+                }))
+
+            texts = []
+            for modality, entity in all_entities:
+                label = entity.get("name") or entity.get("label") or entity.get("id", "")
+                description = entity.get("description") or entity.get("scene_description", "")
+                texts.append(f"[{modality}] {label}. {description}")
+
+            if not texts:
+                return
+
+            embeddings = await embedder.generate_embeddings_batch(texts)
+            for idx, ((modality, entity), embedding) in enumerate(zip(all_entities, embeddings)):
+                entity_id = entity.get("id", f"{modality}_{idx}")
+                points.append({
+                    "id": str(uuid4()),
+                    "vector": embedding,
+                    "payload": {
+                        "creative_id": creative_id,
+                        "entity_id": entity_id,
+                        "entity_type": entity.get("type", modality),
+                        "modality": modality,
+                        "label": entity.get("name") or entity.get("label"),
+                        "description": entity.get("description") or entity.get("scene_description", ""),
+                    },
+                })
+
+            if points:
+                await self._qdrant.upsert_vectors_batch(
+                    points=points,
+                    collection_name=self._qdrant.mmkg_collection_name,
+                )
+        except Exception as exc:
+            logger.warning("Failed to embed MMKG entities for %s: %s", creative_id, exc)
+
     async def build_knowledge_graph(
         self,
         creative_id: str,
@@ -417,12 +757,52 @@ class MMGraphRAGService(BaseRAGPipeline):
         **kwargs,
     ) -> Dict[str, Any]:
         """
-        Build visual knowledge graph.
-        
-        Creates visual scene graph nodes from the creative content.
-        Text nodes are intentionally not created - only visual analysis is performed.
+        Backward-compatible ingestion wrapper.
+
+        If paper indexing mode is enabled, delegates to `build_paper_mmkg`.
+        Otherwise falls back to legacy visual/scene graph path.
         """
-        logger.info(f"Building MMGraphRAG knowledge graph for creative {creative_id}")
+        if (settings.mm_indexing_mode or "").lower().startswith("paper"):
+            return await self.build_paper_mmkg(
+                creative_id=creative_id,
+                extracted_assets=extracted_assets,
+                visual_data=visual_data,
+                mime_type=mime_type,
+                file_name=file_name,
+                media_type=media_type,
+                source=source,
+                competitor_id=competitor_id,
+                competitor_name=competitor_name,
+                **kwargs,
+            )
+        return await self._build_legacy_knowledge_graph(
+            creative_id=creative_id,
+            extracted_assets=extracted_assets,
+            visual_data=visual_data,
+            mime_type=mime_type,
+            file_name=file_name,
+            media_type=media_type,
+            source=source,
+            competitor_id=competitor_id,
+            competitor_name=competitor_name,
+            **kwargs,
+        )
+
+    async def _build_legacy_knowledge_graph(
+        self,
+        creative_id: str,
+        extracted_assets: ExtractedAssets,
+        visual_data: Optional[bytes] = None,
+        mime_type: str = "image/jpeg",
+        file_name: str = "",
+        media_type: str = "video",
+        source: str = "upload",
+        competitor_id: Optional[str] = None,
+        competitor_name: Optional[str] = None,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """Legacy ingestion path kept for rollout fallback."""
+        logger.info(f"Building MMGraphRAG legacy knowledge graph for creative {creative_id}")
         
         stats = {
             "creative": 0,
@@ -751,6 +1131,7 @@ class MMGraphRAGService(BaseRAGPipeline):
         source: str = "upload",
         competitor_id: Optional[str] = None,
         competitor_name: Optional[str] = None,
+        use_yolo: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Build UNIFIED semantic graph from video.
@@ -762,8 +1143,57 @@ class MMGraphRAGService(BaseRAGPipeline):
            - Graph relationships (HOLDS, LOCATED_IN, etc.)
         3. Eliminates the legacy split between ExtractedAssets and SceneNodes
         
+        When use_yolo=True (or settings.yolo_enabled):
+        - First runs YOLOv8 to detect objects/people on frames
+        - Crops each detection and sends to LLM individually
+        - Merges YOLO-enriched analysis with semantic graph
+        
         Use this instead of build_knowledge_graph() for better results.
+        
+        Args:
+            use_yolo: If True, run YOLO pre-detection. None = use settings.yolo_enabled.
         """
+        # Backward-compatible wrapper: route to canonical paper MMKG ingestion.
+        if (settings.mm_indexing_mode or "").lower().startswith("paper"):
+            logger.warning(
+                "build_semantic_graph is deprecated in paper mode; routing to build_paper_mmkg"
+            )
+            from src.services.vision_analyzer import get_vision_analyzer
+
+            vision = get_vision_analyzer()
+            yolo_enabled = use_yolo if use_yolo is not None else settings.yolo_enabled
+            if yolo_enabled:
+                extracted_assets, _ = await vision.analyze_video_with_yolo(video_data, mime_type)
+            else:
+                extracted_assets = await vision.analyze_video(video_data, mime_type)
+
+            return await self.build_paper_mmkg(
+                creative_id=creative_id,
+                extracted_assets=extracted_assets,
+                visual_data=video_data,
+                mime_type=mime_type,
+                file_name=file_name,
+                media_type=media_type,
+                source=source,
+                competitor_id=competitor_id,
+                competitor_name=competitor_name,
+            )
+
+        # Determine if YOLO should be used
+        yolo_enabled = use_yolo if use_yolo is not None else settings.yolo_enabled
+        
+        if yolo_enabled:
+            return await self._build_semantic_graph_with_yolo(
+                creative_id=creative_id,
+                video_data=video_data,
+                mime_type=mime_type,
+                file_name=file_name,
+                media_type=media_type,
+                source=source,
+                competitor_id=competitor_id,
+                competitor_name=competitor_name,
+            )
+        
         logger.info(f"Building unified semantic graph for creative {creative_id}")
         
         stats = {
@@ -867,6 +1297,286 @@ class MMGraphRAGService(BaseRAGPipeline):
             "linked_to_existing": stats.get("linked_to_existing", 0),
             "summary": semantic_graph.to_summary(),
         }
+    
+    async def _build_semantic_graph_with_yolo(
+        self,
+        creative_id: str,
+        video_data: bytes,
+        mime_type: str = "video/mp4",
+        file_name: str = "",
+        media_type: str = "video",
+        source: str = "upload",
+        competitor_id: Optional[str] = None,
+        competitor_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Build semantic graph using YOLO pre-detection + per-crop LLM analysis.
+        
+        Pipeline:
+        1. YOLOv8 detects objects/people on keyframes
+        2. Crops each detection, tracks objects across frames
+        3. Sends each crop to Gemini for focused analysis
+        4. Also runs standard semantic graph extraction for relationships
+        5. Merges YOLO-enriched nodes with semantic graph edges
+        6. Saves to Neo4j + Qdrant
+        
+        This gives much richer per-object detail than whole-frame analysis.
+        """
+        logger.info(f"Building YOLO-enhanced semantic graph for creative {creative_id}")
+        
+        stats = {
+            "nodes": 0,
+            "edges": 0,
+            "yolo_detections": 0,
+            "yolo_tracked_objects": 0,
+            "yolo_classes": {},
+            "scene_type": None,
+        }
+        
+        # Step 1: Create creative node
+        self._create_creative_node(
+            creative_id=creative_id,
+            file_name=file_name,
+            media_type=media_type,
+            source=source,
+            competitor_id=competitor_id,
+            competitor_name=competitor_name,
+        )
+        
+        # Step 2: Run YOLO-enhanced analysis via VisionAnalyzer
+        from src.services.vision_analyzer import get_vision_analyzer
+        vision = get_vision_analyzer()
+        
+        extracted_assets, yolo_result = await vision.analyze_video_with_yolo(
+            video_data, mime_type
+        )
+        
+        stats["yolo_detections"] = yolo_result.total_detections
+        stats["yolo_tracked_objects"] = yolo_result.unique_objects
+        stats["yolo_classes"] = yolo_result.class_counts
+        
+        # Step 3: Also extract semantic graph for relationship structure
+        # (YOLO gives us better per-object detail, semantic graph gives edges)
+        try:
+            semantic_graph, node_frames = await vision.extract_semantic_graph_with_frames(
+                video_data, mime_type, max_frame_dimension=512
+            )
+            stats["scene_type"] = semantic_graph.scene_type
+        except Exception as e:
+            logger.warning(f"Semantic graph extraction failed, using YOLO-only: {e}")
+            semantic_graph = SemanticGraph()
+            node_frames = {}
+        
+        # Step 4: Merge YOLO assets into semantic graph nodes
+        yolo_nodes = self._convert_assets_to_unified_nodes(extracted_assets, yolo_result)
+        
+        # Combine: semantic graph nodes + YOLO-enriched nodes
+        all_nodes = list(semantic_graph.nodes)
+        existing_labels = {n.label.lower() for n in all_nodes}
+        
+        for yolo_node in yolo_nodes:
+            if yolo_node.label.lower() not in existing_labels:
+                all_nodes.append(yolo_node)
+                existing_labels.add(yolo_node.label.lower())
+        
+        # Create a merged graph
+        merged_graph = SemanticGraph(
+            nodes=all_nodes,
+            edges=list(semantic_graph.edges),
+            scene_type=semantic_graph.scene_type,
+            visual_style=semantic_graph.visual_style,
+            dominant_colors=semantic_graph.dominant_colors,
+            mood=semantic_graph.mood,
+        )
+        
+        # Attach frames
+        attached_count = merged_graph.attach_frames(node_frames)
+        
+        # Step 5: CMEL deduplication
+        dedup_result = await self._deduplicate_nodes_cmel(
+            creative_id=creative_id,
+            semantic_graph=merged_graph,
+            similarity_threshold=0.92,
+        )
+        
+        # Step 6: Save to Neo4j
+        nodes_data = []
+        for node in merged_graph.nodes:
+            if node.id in dedup_result.get("linked_to_existing", {}):
+                continue
+            node_dict = node.to_neo4j_properties(include_frame=True)
+            nodes_data.append(node_dict)
+        
+        edges_data = []
+        for edge in merged_graph.edges:
+            edges_data.append({
+                "source": edge.source,
+                "target": edge.target,
+                "relation": edge.relation,
+                "weight": edge.weight,
+                "description": edge.description,
+            })
+        
+        metadata = {
+            "scene_type": merged_graph.scene_type,
+            "visual_style": merged_graph.visual_style,
+            "mood": merged_graph.mood,
+            "yolo_enhanced": True,
+        }
+        
+        save_stats = self._neo4j.save_semantic_graph(
+            creative_id=creative_id,
+            nodes=nodes_data,
+            edges=edges_data,
+            metadata={k: v for k, v in metadata.items() if v is not None},
+        )
+        
+        links_created = await self._create_existing_node_links(
+            creative_id=creative_id,
+            linked_nodes=dedup_result.get("linked_to_existing", {}),
+        )
+        
+        stats["nodes"] = save_stats["nodes"]
+        stats["edges"] = save_stats["edges"]
+        stats["nodes_with_frames"] = attached_count
+        stats["deduplicated"] = dedup_result.get("deduplicated_count", 0)
+        stats["linked_to_existing"] = links_created
+        
+        logger.info(f"YOLO-enhanced semantic graph built: {stats}")
+        
+        # Step 7: Embed nodes for similarity search
+        asyncio.create_task(self._embed_semantic_nodes(creative_id, merged_graph))
+        
+        # Step 8: Also create legacy nodes from ExtractedAssets for compatibility
+        asyncio.create_task(self._create_legacy_nodes_async(creative_id, extracted_assets))
+        
+        return {
+            "pipeline": "semantic_graph_yolo",
+            "creative_id": creative_id,
+            "nodes": stats["nodes"],
+            "edges": stats["edges"],
+            "nodes_with_frames": attached_count,
+            "scene_type": stats["scene_type"],
+            "visual_style": merged_graph.visual_style,
+            "mood": merged_graph.mood,
+            "yolo_enhanced": True,
+            "yolo_detections": stats["yolo_detections"],
+            "yolo_tracked_objects": stats["yolo_tracked_objects"],
+            "yolo_classes": stats["yolo_classes"],
+            "deduplicated": stats.get("deduplicated", 0),
+            "linked_to_existing": stats.get("linked_to_existing", 0),
+            "summary": merged_graph.to_summary(),
+        }
+    
+    def _convert_assets_to_unified_nodes(
+        self,
+        assets: ExtractedAssets,
+        yolo_result: Any,
+    ) -> List[UnifiedNode]:
+        """
+        Convert YOLO-enriched ExtractedAssets into UnifiedNode objects
+        for the semantic graph.
+        """
+        from src.models.semantic_graph import (
+            SpeakerAttributes, ObjectAttributes, HookAttributes,
+            CTAAttributes, EmotionAttributes, LocationAttributes,
+        )
+        
+        nodes = []
+        node_idx = 0
+        
+        # Convert speakers → SPEAKER nodes
+        for speaker in assets.speakers:
+            node = UnifiedNode(
+                id=f"yolo_speaker_{node_idx}",
+                type="SPEAKER",
+                label=speaker.description[:80] if speaker.description else "Speaker",
+                description=speaker.description,
+                timestamp_start=speaker.timestamp_start,
+                timestamp_end=speaker.timestamp_end,
+                confidence=speaker.confidence,
+                speaker_attrs=SpeakerAttributes(
+                    gender=speaker.gender,
+                    age_range=speaker.age_range,
+                    role=speaker.role,
+                    clothing_style=speaker.clothing_style,
+                    clothing_color=speaker.clothing_color,
+                    expression=speaker.expression_detail,
+                ),
+            )
+            nodes.append(node)
+            node_idx += 1
+        
+        # Convert objects → OBJECT nodes
+        for obj in assets.objects:
+            node = UnifiedNode(
+                id=f"yolo_object_{node_idx}",
+                type="OBJECT",
+                label=obj.description[:80] if obj.description else obj.object_type,
+                description=obj.description,
+                timestamp_start=obj.timestamp_start,
+                timestamp_end=obj.timestamp_end,
+                confidence=obj.confidence,
+                object_attrs=ObjectAttributes(
+                    category=obj.object_type,
+                    brand=obj.brand,
+                    color=obj.color,
+                    material=obj.material,
+                    size=obj.size,
+                ),
+            )
+            nodes.append(node)
+            node_idx += 1
+        
+        # Convert hooks → HOOK nodes
+        for hook in assets.hooks:
+            node = UnifiedNode(
+                id=f"yolo_hook_{node_idx}",
+                type="HOOK",
+                label=hook.text_content or hook.description[:80],
+                description=hook.description,
+                timestamp_start=hook.timestamp_start,
+                timestamp_end=hook.timestamp_end,
+                confidence=hook.confidence,
+                hook_attrs=HookAttributes(
+                    hook_type=hook.hook_type,
+                    content=hook.text_content,
+                ),
+            )
+            nodes.append(node)
+            node_idx += 1
+        
+        # Convert CTAs → CTA nodes
+        for cta in assets.ctas:
+            node = UnifiedNode(
+                id=f"yolo_cta_{node_idx}",
+                type="CTA",
+                label=cta.text_content or cta.description[:80],
+                description=cta.description,
+                timestamp_start=cta.timestamp_start,
+                timestamp_end=cta.timestamp_end,
+                confidence=cta.confidence,
+                cta_attrs=CTAAttributes(
+                    cta_type=cta.cta_type,
+                    content=cta.text_content,
+                    urgency=cta.urgency_level,
+                ),
+            )
+            nodes.append(node)
+            node_idx += 1
+        
+        return nodes
+    
+    async def _create_legacy_nodes_async(
+        self,
+        creative_id: str,
+        assets: ExtractedAssets,
+    ) -> None:
+        """Create legacy nodes from ExtractedAssets (async wrapper)."""
+        try:
+            await self._create_legacy_nodes(creative_id, assets)
+        except Exception as e:
+            logger.warning(f"Failed to create legacy nodes: {e}")
     
     async def _embed_semantic_nodes(
         self,
@@ -1358,7 +2068,19 @@ class MMGraphRAGService(BaseRAGPipeline):
             t2c = get_text_to_cypher_service()
             result = await t2c.query(question, execute=True, return_cypher=return_cypher)
             
-            execution_time = (time.time() - start_time) * 1000
+            metrics = self._create_metrics(
+                query=question,
+                start_time=start_time,
+                nodes_visited=len(result.get("results", [])),
+                graph_traversal_steps=1,
+                modalities_used=["graph"],
+                confidence_score=0.8 if result.get("error") is None else 0.0,
+                reasoning_path=[
+                    "Query type: Structured (Text-to-Cypher)",
+                    f"Generated Cypher: {result.get('cypher', 'N/A')[:200]}...",
+                    f"Results count: {len(result.get('results', []))}",
+                ],
+            )
             
             return QueryResult(
                 pipeline_type=self.pipeline_type.value,
@@ -1369,21 +2091,24 @@ class MMGraphRAGService(BaseRAGPipeline):
                     f"Generated Cypher: {result.get('cypher', 'N/A')[:200]}...",
                     f"Results count: {len(result.get('results', []))}",
                 ],
-                metrics=QueryMetrics(
-                    execution_time_ms=execution_time,
-                    nodes_explored=len(result.get("results", [])),
-                    paths_found=1,
-                    modalities_used=["graph"],
-                ),
+                metrics=metrics.to_dict(),
                 raw_results=result if return_cypher else None,
             )
         except Exception as e:
             logger.error(f"Structured query failed: {e}")
+            metrics = self._create_metrics(
+                query=question,
+                start_time=start_time,
+                nodes_visited=0,
+                graph_traversal_steps=0,
+                modalities_used=["graph"],
+                confidence_score=0.0,
+            )
             return QueryResult(
                 pipeline_type=self.pipeline_type.value,
                 success=False,
                 answer=f"Query failed: {str(e)}",
-                metrics=QueryMetrics(execution_time_ms=(time.time() - start_time) * 1000),
+                metrics=metrics.to_dict(),
             )
     
     async def query(
@@ -1419,7 +2144,10 @@ class MMGraphRAGService(BaseRAGPipeline):
         """
         # Auto-detect structured query if not specified
         if use_structured is None:
-            use_structured = self._is_structured_query(question)
+            if (settings.mm_indexing_mode or "").lower().startswith("paper"):
+                use_structured = False
+            else:
+                use_structured = self._is_structured_query(question)
         
         # Use structured query path for attribute-based questions
         if use_structured:
@@ -1629,12 +2357,40 @@ class MMGraphRAGService(BaseRAGPipeline):
             "Generate Grounded Answer",
             {"context_length": len(str(aggregated_context.to_dict()))},
         )
-        
-        generator = self._get_answer_generator()
-        grounded_answer = await generator.generate(
-            question=question,
-            context=aggregated_context,
-        )
+
+        hybrid_generation_artifacts = None
+        if (settings.mm_generation_mode or "").lower().startswith("paper_hybrid"):
+            hybrid_generator = self._get_mm_hybrid_generator()
+            local_results = search_result.local_results
+            multimodal_context = {
+                "global_context": search_result.global_context.__dict__ if search_result.global_context else None,
+                "local_nodes_sample": (local_results.nodes[:15] if local_results else []),
+                "path_insights": path_insights[:10],
+                "feature_blocks": (local_results.feature_blocks[:20] if local_results else []),
+                "global_entities": (local_results.global_entities[:10] if local_results else []),
+                "evidence_refs": (local_results.evidence_refs[:30] if local_results else []),
+            }
+            grounded_answer, hybrid_artifacts = await hybrid_generator.generate_paper_hybrid(
+                question=question,
+                context=aggregated_context,
+                multimodal_context=multimodal_context,
+                media_inputs=self._build_media_inputs_from_blocks(
+                    local_results.feature_blocks if local_results else []
+                ),
+                evidence_summary=self._build_evidence_summary_from_local(local_results),
+            )
+            hybrid_generation_artifacts = hybrid_artifacts.to_dict()
+            reasoning_path.append("Paper hybrid generation step 1: text-first draft")
+            reasoning_path.append("Paper hybrid generation step 2: multimodal drafts")
+            reasoning_path.append("Paper hybrid generation step 3: multimodal fusion")
+            reasoning_path.append("Paper hybrid generation step 4: text+multimodal integration")
+            reasoning_path.append("Paper hybrid generation step 5: grounded final answer")
+        else:
+            generator = self._get_answer_generator()
+            grounded_answer = await generator.generate(
+                question=question,
+                context=aggregated_context,
+            )
         
         tracer.complete_step(step, {
             "confidence": grounded_answer.confidence,
@@ -1654,12 +2410,48 @@ class MMGraphRAGService(BaseRAGPipeline):
         )
         
         # Build metrics
+        local_results = search_result.local_results
+        block_link_rate_q = 0.0
+        cmel_alignment_rate_q = 0.0
+        multimodal_evidence_usage_q = 0.0
+        paper_fallback_rate_q = 1.0
+        if local_results:
+            feature_blocks_count = len(local_results.feature_blocks)
+            evidence_refs_count = len(local_results.evidence_refs)
+            linked_blocks = {
+                e.get("block_id")
+                for e in local_results.evidence_refs
+                if e.get("block_id") and e.get("target_id")
+            }
+            aligned_edges = [
+                e for e in local_results.evidence_refs
+                if (e.get("relationship") or "") in {"EVIDENCE_FOR", "ALIGNED_TO"}
+            ]
+            block_link_rate_q = (
+                len(linked_blocks) / max(1, feature_blocks_count)
+                if feature_blocks_count else 0.0
+            )
+            cmel_alignment_rate_q = (
+                len(aligned_edges) / max(1, len(local_results.nodes))
+                if local_results.nodes else 0.0
+            )
+            multimodal_evidence_usage_q = (
+                evidence_refs_count / max(1, feature_blocks_count)
+                if feature_blocks_count else 0.0
+            )
+            paper_fallback_rate_q = 0.0 if evidence_refs_count > 0 else 1.0
+
         metrics = self._create_metrics(
             query=question,
             start_time=start_time,
             nodes_visited=search_result.nodes_visited,
             modalities_used=["text", "visual", "community"],
             confidence_score=grounded_answer.confidence,
+            answer_grounding_score=grounded_answer.grounding_score,
+            block_link_rate=block_link_rate_q,
+            cmel_alignment_rate=cmel_alignment_rate_q,
+            multimodal_evidence_usage=multimodal_evidence_usage_q,
+            paper_fallback_rate=paper_fallback_rate_q,
             reasoning_path=reasoning_path if return_reasoning else None,
             graph_traversal_steps=len(paths),
         )
@@ -1673,10 +2465,44 @@ class MMGraphRAGService(BaseRAGPipeline):
                 "search_result": search_result.__dict__ if return_raw_results else None,
                 "path_insights": path_insights if return_raw_results else None,
                 "citations": grounded_answer.citations if return_raw_results else None,
+                "hybrid_generation_artifacts": hybrid_generation_artifacts if return_raw_results else None,
             } if return_raw_results else None,
             reasoning_path=reasoning_path if return_reasoning else None,
             visual_context=None,  # Can add scene context if needed
             metrics=metrics.to_dict(),
+        )
+
+    def _build_media_inputs_from_blocks(
+        self,
+        feature_blocks: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        media_inputs: List[Dict[str, Any]] = []
+        for block in feature_blocks[:6]:
+            props = block.get("properties", {})
+            image_base64 = props.get("image_base64")
+            if not image_base64:
+                continue
+            try:
+                media_inputs.append({
+                    "mime_type": "image/jpeg",
+                    "data": base64.b64decode(image_base64),
+                    "source": props.get("source_ref") or block.get("id"),
+                })
+            except Exception:
+                continue
+        return media_inputs
+
+    def _build_evidence_summary_from_local(
+        self,
+        local_results: Optional[Any],
+    ) -> str:
+        if not local_results:
+            return ""
+        return (
+            f"nodes={len(local_results.nodes)}, "
+            f"feature_blocks={len(local_results.feature_blocks)}, "
+            f"global_entities={len(local_results.global_entities)}, "
+            f"evidence_refs={len(local_results.evidence_refs)}"
         )
     
     async def _query_legacy(
@@ -1921,4 +2747,3 @@ def get_mm_graph_rag_service() -> MMGraphRAGService:
     if _mm_graph_rag_service is None:
         _mm_graph_rag_service = MMGraphRAGService()
     return _mm_graph_rag_service
-

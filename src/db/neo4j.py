@@ -1,5 +1,6 @@
 """Neo4j graph database client and operations."""
 
+import json
 from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any, Dict, List, Optional
@@ -79,6 +80,11 @@ class Neo4jClient:
             # MMGraphRAG node types
             "CREATE CONSTRAINT scene_node_id IF NOT EXISTS FOR (s:SceneNode) REQUIRE s.id IS UNIQUE",
             "CREATE CONSTRAINT text_node_id IF NOT EXISTS FOR (t:TextNode) REQUIRE t.id IS UNIQUE",
+            "CREATE CONSTRAINT text_entity_id IF NOT EXISTS FOR (t:TextEntity) REQUIRE t.id IS UNIQUE",
+            "CREATE CONSTRAINT image_entity_id IF NOT EXISTS FOR (i:ImageEntity) REQUIRE i.id IS UNIQUE",
+            "CREATE CONSTRAINT feature_block_id IF NOT EXISTS FOR (f:FeatureBlock) REQUIRE f.id IS UNIQUE",
+            "CREATE CONSTRAINT image_global_id IF NOT EXISTS FOR (g:ImageGlobal) REQUIRE g.id IS UNIQUE",
+            "CREATE CONSTRAINT mm_entity_id IF NOT EXISTS FOR (m:MMEntity) REQUIRE m.id IS UNIQUE",
 
             # Community nodes for hierarchical summarization
             "CREATE CONSTRAINT community_id IF NOT EXISTS FOR (c:Community) REQUIRE c.id IS UNIQUE",
@@ -94,6 +100,9 @@ class Neo4jClient:
             # MMGraphRAG indexes
             "CREATE INDEX scene_node_type IF NOT EXISTS FOR (s:SceneNode) ON (s.type)",
             "CREATE INDEX text_node_type IF NOT EXISTS FOR (t:TextNode) ON (t.type)",
+            "CREATE INDEX text_entity_type IF NOT EXISTS FOR (t:TextEntity) ON (t.type)",
+            "CREATE INDEX image_entity_type IF NOT EXISTS FOR (i:ImageEntity) ON (i.type)",
+            "CREATE INDEX feature_block_type IF NOT EXISTS FOR (f:FeatureBlock) ON (f.block_type)",
 
             # Community indexes for global search
             "CREATE INDEX community_level IF NOT EXISTS FOR (c:Community) ON (c.level)",
@@ -781,6 +790,382 @@ class Neo4jClient:
             stats["edges"] += 1
         
         return stats
+
+    def save_paper_mmkg(
+        self,
+        creative_id: str,
+        text_entities: List[Dict[str, Any]],
+        text_relations: List[Dict[str, Any]],
+        image_entities: List[Dict[str, Any]],
+        image_relations: List[Dict[str, Any]],
+        feature_blocks: List[Dict[str, Any]],
+        block_links: List[Dict[str, Any]],
+        global_entity: Optional[Dict[str, Any]] = None,
+        aligned_pairs: Optional[List[Dict[str, Any]]] = None,
+        enhanced_entities: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, int]:
+        """
+        Save a paper-style MMKG graph.
+
+        Creates/updates nodes:
+        - TextEntity, ImageEntity, FeatureBlock, ImageGlobal, MMEntity
+        and relationships:
+        - TEXT_REL, IMAGE_REL, BLOCK_OF, REFERS_TO, ALIGNED_TO, ENHANCED_BY,
+          GLOBAL_OF, CONTAINS_ENTITY, MERGED_AS, HAS_MM_ENTITY.
+        """
+        stats = {
+            "text_entities": 0,
+            "image_entities": 0,
+            "feature_blocks": 0,
+            "text_relations": 0,
+            "image_relations": 0,
+            "block_links": 0,
+            "aligned_pairs": 0,
+            "mm_entities": 0,
+            "global_entities": 0,
+        }
+
+        # Text entities
+        for entity in text_entities:
+            query = """
+            MERGE (t:TextEntity {id: $id})
+            SET t.name = $name,
+                t.type = $type,
+                t.description = $description,
+                t.source_chunk = $source_chunk,
+                t.updated_at = datetime()
+            WITH t
+            MATCH (c:Creative {id: $creative_id})
+            MERGE (c)-[:HAS_TEXT_ENTITY]->(t)
+            """
+            self.run_write_query(query, {
+                "id": entity.get("id"),
+                "name": entity.get("name", entity.get("label", "")),
+                "type": entity.get("type", "entity"),
+                "description": entity.get("description", ""),
+                "source_chunk": entity.get("source_chunk", ""),
+                "creative_id": creative_id,
+            })
+            stats["text_entities"] += 1
+
+        # Image entities
+        for entity in image_entities:
+            query = """
+            MERGE (i:ImageEntity {id: $id})
+            SET i.label = $label,
+                i.type = $type,
+                i.description = $description,
+                i.attributes = $attributes,
+                i.updated_at = datetime()
+            WITH i
+            MATCH (c:Creative {id: $creative_id})
+            MERGE (c)-[:HAS_IMAGE_ENTITY]->(i)
+            """
+            raw_attrs = entity.get("attributes", {})
+            attrs_str = json.dumps(raw_attrs, default=str) if isinstance(raw_attrs, dict) else str(raw_attrs)
+            self.run_write_query(query, {
+                "id": entity.get("id"),
+                "label": entity.get("label", entity.get("name", "")),
+                "type": entity.get("type", "entity"),
+                "description": entity.get("description", ""),
+                "attributes": attrs_str,
+                "creative_id": creative_id,
+            })
+            stats["image_entities"] += 1
+
+        # Feature blocks
+        for block in feature_blocks:
+            query = """
+            MERGE (f:FeatureBlock {id: $id})
+            SET f.label = $label,
+                f.block_type = $block_type,
+                f.description = $description,
+                f.timestamp_start = $timestamp_start,
+                f.timestamp_end = $timestamp_end,
+                f.source_ref = $source_ref,
+                f.bbox = $bbox,
+                f.frame_index = $frame_index,
+                f.track_id = $track_id,
+                f.modality = $modality,
+                f.evidence_confidence = $evidence_confidence,
+                f.image_base64 = $image_base64,
+                f.updated_at = datetime()
+            WITH f
+            MATCH (c:Creative {id: $creative_id})
+            MERGE (f)-[:BLOCK_OF]->(c)
+            """
+            raw_bbox = block.get("bbox")
+            bbox_str = json.dumps(raw_bbox, default=str) if isinstance(raw_bbox, dict) else raw_bbox
+            self.run_write_query(query, {
+                "id": block.get("id"),
+                "label": block.get("label", ""),
+                "block_type": block.get("block_type", "segment"),
+                "description": block.get("description", ""),
+                "timestamp_start": block.get("timestamp_start"),
+                "timestamp_end": block.get("timestamp_end"),
+                "source_ref": block.get("source_ref"),
+                "bbox": bbox_str,
+                "frame_index": block.get("frame_index"),
+                "track_id": block.get("track_id"),
+                "modality": block.get("modality", "visual"),
+                "evidence_confidence": block.get("evidence_confidence", 1.0),
+                "image_base64": block.get("image_base64"),
+                "creative_id": creative_id,
+            })
+            stats["feature_blocks"] += 1
+
+        # Text relations
+        for rel in text_relations:
+            query = """
+            MATCH (s:TextEntity {id: $source})
+            MATCH (t:TextEntity {id: $target})
+            MERGE (s)-[r:TEXT_REL {rel_kind: $rel_kind}]->(t)
+            SET r.weight = $weight,
+                r.description = $description
+            """
+            self.run_write_query(query, {
+                "source": rel.get("source"),
+                "target": rel.get("target"),
+                "rel_kind": rel.get("relation", "RELATED"),
+                "weight": rel.get("weight", 1.0),
+                "description": rel.get("description", ""),
+            })
+            stats["text_relations"] += 1
+
+        # Image relations
+        for rel in image_relations:
+            query = """
+            MATCH (s:ImageEntity {id: $source})
+            MATCH (t:ImageEntity {id: $target})
+            MERGE (s)-[r:IMAGE_REL {rel_kind: $rel_kind}]->(t)
+            SET r.weight = $weight,
+                r.description = $description
+            """
+            self.run_write_query(query, {
+                "source": rel.get("source"),
+                "target": rel.get("target"),
+                "rel_kind": rel.get("relation", "RELATED"),
+                "weight": rel.get("weight", 1.0),
+                "description": rel.get("description", ""),
+            })
+            stats["image_relations"] += 1
+
+        visual_to_mm_ids: Dict[str, List[str]] = {}
+        for pair in aligned_pairs or []:
+            visual_id = pair.get("visual_id")
+            text_id = pair.get("text_id")
+            if not visual_id or not text_id:
+                continue
+            mm_id = pair.get("mm_entity_id", f"mm_{visual_id}_{text_id}")
+            visual_to_mm_ids.setdefault(visual_id, []).append(mm_id)
+
+        # Feature block -> image entity links + evidence links
+        for link in block_links:
+            query = """
+            MATCH (f:FeatureBlock {id: $block_id})
+            MATCH (i:ImageEntity {id: $entity_id})
+            MERGE (f)-[r:REFERS_TO]->(i)
+            SET r.confidence = $confidence,
+                r.method = $method,
+                r.evidence_ref = $evidence_ref
+            MERGE (f)-[e:EVIDENCE_FOR]->(i)
+            SET e.confidence = $confidence,
+                e.method = $method,
+                e.evidence_ref = $evidence_ref
+            """
+            self.run_write_query(query, {
+                "block_id": link.get("block_id"),
+                "entity_id": link.get("entity_id"),
+                "confidence": link.get("confidence", 1.0),
+                "method": link.get("method", "block_linking"),
+                "evidence_ref": link.get("evidence_ref"),
+            })
+
+            for mm_id in visual_to_mm_ids.get(link.get("entity_id"), []):
+                mm_query = """
+                MATCH (f:FeatureBlock {id: $block_id})
+                MATCH (m:MMEntity {id: $mm_id})
+                MERGE (f)-[e:EVIDENCE_FOR]->(m)
+                SET e.confidence = $confidence,
+                    e.method = $method,
+                    e.evidence_ref = $evidence_ref
+                """
+                self.run_write_query(mm_query, {
+                    "block_id": link.get("block_id"),
+                    "mm_id": mm_id,
+                    "confidence": link.get("confidence", 1.0),
+                    "method": link.get("method", "block_linking"),
+                    "evidence_ref": link.get("evidence_ref"),
+                })
+
+            stats["block_links"] += 1
+
+        # Global image entity
+        if global_entity:
+            query = """
+            MERGE (g:ImageGlobal {id: $id})
+            SET g.scene_description = $scene_description,
+                g.main_subject = $main_subject,
+                g.scene_type = $scene_type,
+                g.mood = $mood,
+                g.visual_style = $visual_style,
+                g.dominant_colors = $dominant_colors,
+                g.aligned_text_entity_id = $aligned_text_entity_id,
+                g.alignment_confidence = $alignment_confidence,
+                g.source = $source,
+                g.updated_at = datetime()
+            WITH g
+            MATCH (c:Creative {id: $creative_id})
+            MERGE (g)-[:GLOBAL_OF]->(c)
+            """
+            self.run_write_query(query, {
+                "id": global_entity.get("id"),
+                "scene_description": global_entity.get("scene_description", ""),
+                "main_subject": global_entity.get("main_subject"),
+                "scene_type": global_entity.get("scene_type"),
+                "mood": global_entity.get("mood"),
+                "visual_style": global_entity.get("visual_style"),
+                "dominant_colors": global_entity.get("dominant_colors", []),
+                "aligned_text_entity_id": global_entity.get("aligned_text_entity_id"),
+                "alignment_confidence": global_entity.get("alignment_confidence", 0.0),
+                "source": global_entity.get("source", "unknown"),
+                "creative_id": creative_id,
+            })
+            stats["global_entities"] += 1
+
+            aligned_text_entity_id = global_entity.get("aligned_text_entity_id")
+            alignment_confidence = float(global_entity.get("alignment_confidence", 0.0) or 0.0)
+
+            # Paper UPDATE step: connect global visual context to text context.
+            if aligned_text_entity_id:
+                align_global_query = """
+                MATCH (g:ImageGlobal {id: $global_id})
+                MERGE (t:TextEntity {id: $text_id})
+                ON CREATE SET
+                    t.name = $fallback_name,
+                    t.type = 'global_context',
+                    t.description = $fallback_description,
+                    t.source_chunk = 'global_entity_alignment',
+                    t.updated_at = datetime()
+                WITH g, t
+                MATCH (c:Creative {id: $creative_id})
+                MERGE (c)-[:HAS_TEXT_ENTITY]->(t)
+                MERGE (g)-[r:ALIGNED_TO]->(t)
+                SET r.score = $score,
+                    r.source = 'global_entity_update'
+                """
+                self.run_write_query(align_global_query, {
+                    "global_id": global_entity.get("id"),
+                    "text_id": aligned_text_entity_id,
+                    "creative_id": creative_id,
+                    "score": alignment_confidence,
+                    "fallback_name": global_entity.get("main_subject") or "global_context",
+                    "fallback_description": global_entity.get("scene_description", ""),
+                })
+            else:
+                fallback_text_id = f"tkg_global_{creative_id}"
+                fallback_align_query = """
+                MATCH (g:ImageGlobal {id: $global_id})
+                MERGE (t:TextEntity {id: $text_id})
+                ON CREATE SET
+                    t.name = $name,
+                    t.type = 'global_context',
+                    t.description = $description,
+                    t.source_chunk = 'global_entity_fallback',
+                    t.updated_at = datetime()
+                WITH g, t
+                MATCH (c:Creative {id: $creative_id})
+                MERGE (c)-[:HAS_TEXT_ENTITY]->(t)
+                MERGE (g)-[r:ALIGNED_TO]->(t)
+                SET r.score = $score,
+                    r.source = 'global_entity_fallback',
+                    g.aligned_text_entity_id = $text_id,
+                    g.alignment_confidence = $score
+                """
+                fallback_score = 0.45
+                self.run_write_query(fallback_align_query, {
+                    "global_id": global_entity.get("id"),
+                    "text_id": fallback_text_id,
+                    "creative_id": creative_id,
+                    "name": global_entity.get("main_subject") or "global_context",
+                    "description": global_entity.get("scene_description", ""),
+                    "score": fallback_score,
+                })
+
+            # Link global entity to its constituent local entities
+            for local_id in global_entity.get("local_entity_ids", []):
+                link_query = """
+                MATCH (g:ImageGlobal {id: $global_id})
+                OPTIONAL MATCH (ie:ImageEntity {id: $local_id})
+                OPTIONAL MATCH (te:TextEntity {id: $local_id})
+                WITH g, coalesce(ie, te) AS local
+                WHERE local IS NOT NULL
+                MERGE (g)-[:CONTAINS_ENTITY]->(local)
+                """
+                self.run_write_query(link_query, {
+                    "global_id": global_entity.get("id"),
+                    "local_id": local_id,
+                })
+
+        # Cross-modal alignments + merged entities
+        for pair in aligned_pairs or []:
+            visual_id = pair.get("visual_id")
+            text_id = pair.get("text_id")
+            score = pair.get("score", 0.0)
+            mm_id = pair.get("mm_entity_id", f"mm_{visual_id}_{text_id}")
+
+            align_query = """
+            MATCH (i:ImageEntity {id: $visual_id})
+            MATCH (t:TextEntity {id: $text_id})
+            MERGE (i)-[r:ALIGNED_TO]->(t)
+            SET r.score = $score
+            """
+            self.run_write_query(align_query, {
+                "visual_id": visual_id,
+                "text_id": text_id,
+                "score": score,
+            })
+            stats["aligned_pairs"] += 1
+
+            merge_query = """
+            MERGE (m:MMEntity {id: $mm_id})
+            SET m.visual_id = $visual_id,
+                m.text_id = $text_id,
+                m.alignment_score = $score,
+                m.updated_at = datetime()
+            WITH m
+            MATCH (i:ImageEntity {id: $visual_id})
+            MATCH (t:TextEntity {id: $text_id})
+            MATCH (c:Creative {id: $creative_id})
+            MERGE (i)-[:MERGED_AS]->(m)
+            MERGE (t)-[:MERGED_AS]->(m)
+            MERGE (c)-[:HAS_MM_ENTITY]->(m)
+            """
+            self.run_write_query(merge_query, {
+                "mm_id": mm_id,
+                "visual_id": visual_id,
+                "text_id": text_id,
+                "score": score,
+                "creative_id": creative_id,
+            })
+            stats["mm_entities"] += 1
+
+        # Enhanced visual entities
+        for entity_id, enhanced_description in (enhanced_entities or {}).items():
+            enhance_query = """
+            MATCH (i:ImageEntity {id: $entity_id})
+            SET i.enhanced_description = $enhanced_description
+            WITH i
+            MATCH (c:Creative {id: $creative_id})
+            MERGE (i)-[:ENHANCED_BY]->(c)
+            """
+            self.run_write_query(enhance_query, {
+                "entity_id": entity_id,
+                "enhanced_description": enhanced_description,
+                "creative_id": creative_id,
+            })
+
+        return stats
     
     def query_speakers_by_attributes(
         self,
@@ -873,4 +1258,3 @@ def get_neo4j_client() -> Neo4jClient:
     if _neo4j_client is None:
         _neo4j_client = Neo4jClient()
     return _neo4j_client
-

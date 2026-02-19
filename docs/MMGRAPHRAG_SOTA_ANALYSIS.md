@@ -1,5 +1,7 @@
 # MMGraphRAG: Implementation vs SOTA Analysis
 
+> Runtime update (2026-02-18): paper-style modules are now wired into ingestion/query orchestration for creative analytics (Text2KG + Img2Graph + CMEL fusion + hybrid retrieval + hybrid generation), with backward-compatible `legacy|dual|paper` rollout controls.
+
 **Document Purpose:** Technical analysis comparing the current codebase implementation against the state-of-the-art MMGraphRAG paper for guiding future development.
 
 **Date:** December 2025 (Updated)

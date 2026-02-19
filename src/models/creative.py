@@ -68,6 +68,12 @@ class CreativeResponse(BaseModel):
     # Relations
     competitor_id: Optional[UUID] = None
     assets_count: int = 0
+
+    # MMGraphRAG rollout metadata (optional, backward-compatible)
+    pipeline_version: Optional[str] = None
+    mmkg_status: Optional[str] = None
+    mmkg_indexed_at: Optional[datetime] = None
+    mmkg_quality_score: Optional[float] = None
     
     class Config:
         from_attributes = True
@@ -109,4 +115,3 @@ class CompetitorResponse(BaseModel):
     
     class Config:
         from_attributes = True
-

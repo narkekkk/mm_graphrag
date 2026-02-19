@@ -20,6 +20,7 @@ from src.core.config import get_settings
 from src.db.neo4j import get_neo4j_client, Neo4jClient
 from src.services.global_search import get_global_search, GlobalSearch, GlobalContext, CommunityMatch
 from src.services.embedder import get_embedding_service
+from src.services.mmkg_retriever import MMKGRetriever, get_mmkg_retriever
 
 settings = get_settings()
 logger = structlog.get_logger()
@@ -42,6 +43,9 @@ class LocalResult:
     paths: List[Dict[str, Any]]
     creative_ids: List[str]
     query_used: str
+    feature_blocks: List[Dict[str, Any]] = field(default_factory=list)
+    global_entities: List[Dict[str, Any]] = field(default_factory=list)
+    evidence_refs: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -130,11 +134,17 @@ class HybridSearch:
         self,
         neo4j_client: Optional[Neo4jClient] = None,
         global_search: Optional[GlobalSearch] = None,
+        mmkg_retriever: Optional[MMKGRetriever] = None,
     ):
         self._neo4j = neo4j_client or get_neo4j_client()
         self._global_search = global_search or get_global_search()
+        self._mmkg_retriever = mmkg_retriever or get_mmkg_retriever()
         self._embedder = get_embedding_service()
         self._model = genai.GenerativeModel(settings.normalizer_model)
+
+    def _is_paper_mode(self) -> bool:
+        ingestion_mode = (settings.ingestion_pipeline_mode or "legacy").lower()
+        return ingestion_mode == "paper" or (settings.mm_indexing_mode or "").lower().startswith("paper")
 
     @retry(
         stop=stop_after_attempt(2),
@@ -209,6 +219,13 @@ class HybridSearch:
             mode = SearchMode.HYBRID
             reasoning.append(f"Creative ID provided, switching to hybrid mode")
 
+        # In paper mode, always include local MMKG retrieval
+        paper_mode = (settings.ingestion_pipeline_mode or "").lower() == "paper" or \
+                     (settings.mm_indexing_mode or "").lower().startswith("paper")
+        if paper_mode and mode == SearchMode.GLOBAL:
+            mode = SearchMode.HYBRID
+            reasoning.append("Paper mode active: upgrading global to hybrid for MMKG local retrieval")
+
         # Execute search based on mode
         global_context = None
         local_results = None
@@ -272,6 +289,38 @@ class HybridSearch:
         creative_id: Optional[str] = None,
     ) -> LocalResult:
         """Execute local graph search."""
+        if self._is_paper_mode():
+            try:
+                mmkg_result = await self._mmkg_retriever.retrieve_hybrid_granularity(
+                    question=question,
+                    creative_id=creative_id,
+                    top_k_entities=30,
+                )
+                normalized_nodes = []
+                for node in mmkg_result.nodes:
+                    labels = node.get("labels", [])
+                    normalized_nodes.append({
+                        "creative_id": node.get("creative_id"),
+                        "file_name": node.get("file_name", ""),
+                        "relationship": node.get("relationship"),
+                        "node_type": labels[0] if labels else "Unknown",
+                        "node_id": node.get("node_id"),
+                        "properties": node.get("properties", {}),
+                        "labels": labels,
+                        "retrieval_source": node.get("retrieval_source", "vector"),
+                    })
+                return LocalResult(
+                    nodes=normalized_nodes,
+                    paths=mmkg_result.paths,
+                    creative_ids=mmkg_result.creative_ids,
+                    query_used=f"paper_mmkg::{question}",
+                    feature_blocks=mmkg_result.feature_blocks,
+                    global_entities=mmkg_result.global_entities,
+                    evidence_refs=mmkg_result.evidence_refs,
+                )
+            except Exception as e:
+                logger.warning(f"Paper MMKG local retrieval failed, falling back to legacy local search: {e}")
+
         nodes = []
         paths = []
         creative_ids = []
@@ -347,6 +396,9 @@ class HybridSearch:
             paths=paths,
             creative_ids=creative_ids,
             query_used=question,
+            feature_blocks=[],
+            global_entities=[],
+            evidence_refs=[],
         )
 
     @retry(

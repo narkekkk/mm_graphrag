@@ -1,18 +1,25 @@
 """GraphRAG API routes for natural language queries over knowledge graph."""
 
-from typing import List, Optional
+from typing import Any, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
+from src.core.config import get_settings
+from src.core.dependencies import get_db
+from src.db.postgres import Creative
 from src.services.graph_rag import get_graph_rag_service
+from src.services.mm_graph_rag import get_mm_graph_rag_service
 from src.services.graph_builder import get_graph_builder
 from src.db.neo4j import get_neo4j_client
 
 router = APIRouter()
 logger = structlog.get_logger()
+settings = get_settings()
 
 
 class GraphQuery(BaseModel):
@@ -36,6 +43,10 @@ class GraphQuery(BaseModel):
         default=False,
         description="Include raw query results in response"
     )
+    return_reasoning: bool = Field(
+        default=False,
+        description="Include reasoning path (for paper MMGraphRAG mode)"
+    )
 
 
 class GraphQueryResponse(BaseModel):
@@ -44,7 +55,7 @@ class GraphQueryResponse(BaseModel):
     success: bool
     result_count: Optional[int] = None
     cypher: Optional[str] = None
-    raw_results: Optional[List[dict]] = None
+    raw_results: Optional[Any] = None
 
 
 class CypherQuery(BaseModel):
@@ -65,7 +76,15 @@ class GraphStats(BaseModel):
 
 
 @router.post("/graph/query", response_model=GraphQueryResponse)
-async def query_graph(query: GraphQuery):
+async def query_graph(
+    query: GraphQuery,
+    mode: str = Query(
+        default="auto",
+        pattern="^(auto|legacy|paper)$",
+        description="Query backend mode: auto|legacy|paper",
+    ),
+    db: AsyncSession = Depends(get_db),
+):
     """
     Query the knowledge graph using natural language.
     
@@ -80,21 +99,59 @@ async def query_graph(query: GraphQuery):
     - "Show me creatives with female speakers using smartphones"
     - "Compare hook strategies between competitor A and B"
     """
-    graph_rag = get_graph_rag_service()
-    
     try:
-        result = await graph_rag.query(
+        if mode == "auto":
+            auto_policy = (settings.paper_query_auto_policy or "").lower()
+            if auto_policy == "paper_first":
+                mode = "paper"
+            elif auto_policy == "legacy_first":
+                mode = "legacy"
+            elif auto_policy == "prefer_paper_when_mmkg_indexed":
+                indexed_count = await db.scalar(
+                    select(func.count(Creative.id)).where(Creative.mmkg_status == "indexed")
+                )
+                avg_quality_raw = await db.scalar(
+                    select(func.avg(Creative.mmkg_quality_score)).where(
+                        Creative.mmkg_quality_score.is_not(None)
+                    )
+                )
+                avg_quality = float(avg_quality_raw) if avg_quality_raw is not None else None
+                quality_gate = max(0.45, settings.paper_block_link_threshold * 0.8)
+                if (indexed_count or 0) > 0 and (avg_quality is None or avg_quality >= quality_gate):
+                    mode = "paper"
+                else:
+                    mode = "legacy"
+            else:
+                mode = "paper" if (settings.ingestion_pipeline_mode or "").lower() == "paper" else "legacy"
+
+        if mode == "paper":
+            mm_graph_rag = get_mm_graph_rag_service()
+            result = await mm_graph_rag.query(
+                question=query.question,
+                return_reasoning=query.return_reasoning,
+                return_raw_results=query.return_raw_results,
+                use_full_pipeline=True,
+            )
+            return GraphQueryResponse(
+                answer=result.answer,
+                success=result.success,
+                result_count=result.result_count,
+                cypher=None,
+                raw_results=result.raw_results,
+            )
+
+        graph_rag = get_graph_rag_service()
+        legacy_result = await graph_rag.query(
             question=query.question,
             return_cypher=query.return_cypher,
             return_raw_results=query.return_raw_results,
         )
-        
         return GraphQueryResponse(
-            answer=result["answer"],
-            success=result["success"],
-            result_count=result.get("result_count"),
-            cypher=result.get("cypher"),
-            raw_results=result.get("raw_results"),
+            answer=legacy_result["answer"],
+            success=legacy_result["success"],
+            result_count=legacy_result.get("result_count"),
+            cypher=legacy_result.get("cypher"),
+            raw_results=legacy_result.get("raw_results"),
         )
         
     except Exception as e:
@@ -325,4 +382,3 @@ async def initialize_graph_schema():
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e),
         )
-

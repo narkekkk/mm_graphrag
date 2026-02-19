@@ -23,6 +23,7 @@ from src.services.video_processor import get_video_processor
 from src.services.normalizer import get_normalizer
 from src.services.embedder import get_embedding_service
 from src.services.graph_builder import get_graph_builder
+from src.services.pipeline_manager import get_pipeline_manager
 from src.models.asset import AssetType, ExtractedAssets
 
 settings = get_settings()
@@ -76,13 +77,16 @@ def process_creative_task(self, creative_id: str):
                 result = run_async(_process_image(creative_id, creative.file_path, db))
             
             # Build knowledge graph
+            graph_result = {}
             try:
-                run_async(_build_graph(
+                graph_result = run_async(_build_graph(
                     creative_id=creative_id,
                     file_name=creative.file_name,
                     media_type=creative.media_type,
                     source=creative.source,
                     extracted=result.get("extracted"),
+                    visual_data=result.get("visual_data"),
+                    mime_type=result.get("mime_type"),
                     competitor_id=str(creative.competitor_id) if creative.competitor_id else None,
                 ))
             except Exception as e:
@@ -97,6 +101,35 @@ def process_creative_task(self, creative_id: str):
                 creative.duration_seconds = metadata.get("duration_seconds")
                 creative.width = metadata.get("width")
                 creative.height = metadata.get("height")
+
+            # Update MMKG processing metadata (non-breaking)
+            if graph_result.get("paper"):
+                creative.pipeline_version = settings.mm_indexing_mode
+                creative.mmkg_indexed_at = datetime.utcnow()
+                paper_stats = graph_result["paper"]
+                quality_score = float(paper_stats.get("mmkg_quality_score", 0.0))
+                alignment_rate = float(paper_stats.get("cmel_alignment_rate", 0.0))
+                block_link_rate = float(paper_stats.get("block_link_rate", 0.0))
+                evidence_usage = float(paper_stats.get("multimodal_evidence_usage", 0.0))
+
+                alignment_gate = max(settings.paper_relation_min_conf, 0.25)
+                block_link_gate = max(settings.paper_block_link_threshold * 0.7, 0.3)
+                evidence_gate = 0.2
+                passed_gate = (
+                    quality_score >= 0.45
+                    and alignment_rate >= alignment_gate
+                    and block_link_rate >= block_link_gate
+                    and evidence_usage >= evidence_gate
+                )
+
+                creative.mmkg_status = "indexed" if passed_gate else "partial"
+                creative.mmkg_quality_score = quality_score
+            elif graph_result.get("legacy") or settings.ingestion_pipeline_mode == "legacy":
+                creative.pipeline_version = "legacy_v1"
+                creative.mmkg_status = "legacy_only"
+            else:
+                creative.pipeline_version = settings.mm_indexing_mode
+                creative.mmkg_status = "pending"
             
             db.commit()
             
@@ -129,15 +162,19 @@ async def _process_video(creative_id: str, file_path: str, db: Session) -> dict:
     video_processor = get_video_processor()
     vision_analyzer = get_vision_analyzer()
     
-    # Get video metadata
     from src.services.storage import get_storage_service
     storage = get_storage_service()
     video_data = await storage.download_file(file_path)
     
     metadata = await video_processor.get_metadata(video_data)
     
-    # Analyze with Vision LLM
-    extracted = await vision_analyzer.analyze_video(video_data)
+    # Analyze with Vision LLM - use YOLO if enabled
+    yolo_result = None
+    if settings.yolo_enabled:
+        logger.info(f"Using YOLO-enhanced video analysis for {creative_id}")
+        extracted, yolo_result = await vision_analyzer.analyze_video_with_yolo(video_data)
+    else:
+        extracted = await vision_analyzer.analyze_video(video_data)
     
     # Process extracted assets
     assets_created = await _save_assets(creative_id, extracted, db)
@@ -150,7 +187,10 @@ async def _process_video(creative_id: str, file_path: str, db: Session) -> dict:
             "fps": metadata.fps,
         },
         "assets_created": assets_created,
-        "extracted": extracted,  # Pass for graph building
+        "extracted": extracted,
+        "yolo_result": yolo_result,
+        "visual_data": video_data,
+        "mime_type": "video/mp4",
     }
 
 
@@ -185,6 +225,8 @@ async def _process_image(creative_id: str, file_path: str, db: Session) -> dict:
         "metadata": None,
         "assets_created": assets_created,
         "extracted": extracted,  # Pass for graph building
+        "visual_data": image_data,
+        "mime_type": mime_type,
     }
 
 
@@ -265,14 +307,14 @@ async def _build_graph(
     media_type: str,
     source: str,
     extracted: Optional[ExtractedAssets],
+    visual_data: Optional[bytes] = None,
+    mime_type: str = "image/jpeg",
     competitor_id: Optional[str] = None,
-) -> None:
+) -> dict:
     """Build knowledge graph for a creative."""
     if not extracted:
         logger.warning(f"No extracted data for graph building: {creative_id}")
-        return
-    
-    graph_builder = get_graph_builder()
+        return {}
     
     # Get competitor name if ID provided
     competitor_name = None
@@ -284,16 +326,40 @@ async def _build_graph(
             ).scalar_one_or_none()
             if comp:
                 competitor_name = comp.name
-    
-    await graph_builder.build_creative_graph(
-        creative_id=creative_id,
-        file_name=file_name,
-        media_type=media_type,
-        source=source,
-        extracted=extracted,
-        competitor_id=competitor_id,
-        competitor_name=competitor_name,
-    )
+
+    mode = (settings.ingestion_pipeline_mode or "legacy").lower()
+    if mode not in {"legacy", "dual", "paper"}:
+        logger.warning(f"Unknown ingestion_pipeline_mode={mode}, falling back to legacy")
+        mode = "legacy"
+    results: dict = {"mode": mode}
+
+    if mode in ("legacy", "dual"):
+        graph_builder = get_graph_builder()
+        results["legacy"] = await graph_builder.build_creative_graph(
+            creative_id=creative_id,
+            file_name=file_name,
+            media_type=media_type,
+            source=source,
+            extracted=extracted,
+            competitor_id=competitor_id,
+            competitor_name=competitor_name,
+        )
+
+    if mode in ("paper", "dual"):
+        manager = get_pipeline_manager()
+        results["paper"] = await manager.build_paper_mmkg(
+            creative_id=creative_id,
+            extracted_assets=extracted,
+            visual_data=visual_data,
+            mime_type=mime_type,
+            file_name=file_name,
+            media_type=media_type,
+            source=source,
+            competitor_id=competitor_id,
+            competitor_name=competitor_name,
+        )
+
+    return results
 
 
 @celery_app.task
@@ -362,4 +428,3 @@ def run_clustering_job(asset_type: Optional[str] = None):
         "noise": result.noise_count,
         "total": result.total_assets,
     }
-

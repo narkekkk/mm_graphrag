@@ -103,6 +103,20 @@ Return ONLY valid JSON in this format:
 {{"HOLDS": 0.9, "LOCATED_IN": 0.7, "USES": 0.85, ...}}
 """
 
+RELATION_DESCRIPTION_WEIGHT_PROMPT = """Rate the semantic importance of this specific relationship description for cross-modal entity linking.
+
+Relationship type: {relation_type}
+Relationship description: {relation_description}
+
+Return ONLY valid JSON:
+{{"weight": 0.0}}
+
+Rules:
+- 1.0 means highly informative and specific evidence for linking.
+- 0.5 means moderately informative evidence.
+- 0.0 means weak/noisy evidence for linking.
+"""
+
 ENTITY_ALIGNMENT_PROMPT = """You are an expert system for cross-modal entity linking in advertising creatives.
 
 ## Visual Entity:
@@ -233,6 +247,7 @@ class CrossModalLinker:
 
     # Cached relation weights (computed once per session)
     _relation_weights_cache: Optional[Dict[str, float]] = None
+    _relation_description_weights_cache: Dict[str, float] = {}
 
     def __init__(
         self,
@@ -457,19 +472,83 @@ class CrossModalLinker:
             for i, node in enumerate(text_nodes):
                 id_to_idx[node.id] = n_scene + i
 
-            # Apply weights to adjacency
+            # Apply weights: A_pq = sim(v_p, v_q) * type_weight(r) * edge_weight
             for edge in existing_relations:
                 src_idx = id_to_idx.get(edge.source)
                 tgt_idx = id_to_idx.get(edge.target)
                 
                 if src_idx is not None and tgt_idx is not None:
-                    weight = relation_weights.get(edge.relation, 1.0)
-                    # Multiply similarity by relation weight
-                    adjacency[src_idx, tgt_idx] *= weight
-                    adjacency[tgt_idx, src_idx] *= weight  # Symmetric
+                    type_weight = relation_weights.get(edge.relation, 1.0)
+                    edge_weight = getattr(edge, "weight", 1.0) or 1.0
+                    description_weight = await self._get_relation_description_weight(
+                        edge.relation,
+                        getattr(edge, "description", None),
+                    )
+                    combined = type_weight * edge_weight * description_weight
+                    adjacency[src_idx, tgt_idx] *= combined
+                    adjacency[tgt_idx, src_idx] *= combined  # Symmetric
 
         logger.info(f"Built weighted adjacency matrix of shape {adjacency.shape}")
         return adjacency
+
+    async def _get_relation_description_weight(
+        self,
+        relation_type: str,
+        relation_description: Optional[str],
+    ) -> float:
+        """Estimate per-edge relation importance from textual description."""
+        description = (relation_description or "").strip()
+        if not description:
+            return 1.0
+
+        cache_key = f"{relation_type}::{description.lower()}"
+        cached = CrossModalLinker._relation_description_weights_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        fallback_weight = self._fallback_description_weight(description)
+        if not settings.google_api_key:
+            CrossModalLinker._relation_description_weights_cache[cache_key] = fallback_weight
+            return fallback_weight
+
+        try:
+            prompt = RELATION_DESCRIPTION_WEIGHT_PROMPT.format(
+                relation_type=relation_type,
+                relation_description=description,
+            )
+            response = self._model.generate_content(
+                prompt,
+                generation_config=genai.GenerationConfig(
+                    temperature=0.0,
+                    response_mime_type="application/json",
+                ),
+            )
+            raw = json.loads((response.text or "{}").strip())
+            weight = raw.get("weight")
+            if isinstance(weight, (int, float)):
+                score = max(0.0, min(1.0, float(weight)))
+            else:
+                score = fallback_weight
+        except Exception as exc:
+            logger.debug("Relation description weighting fallback: %s", exc)
+            score = fallback_weight
+
+        CrossModalLinker._relation_description_weights_cache[cache_key] = score
+        return score
+
+    def _fallback_description_weight(self, description: str) -> float:
+        """Heuristic score when per-edge LLM weighting is unavailable."""
+        lowered = description.lower()
+        uncertainty_markers = ("maybe", "possibly", "unclear", "appears", "seems")
+        if any(marker in lowered for marker in uncertainty_markers):
+            return 0.6
+
+        token_count = len([t for t in lowered.split() if t])
+        if token_count >= 16:
+            return 0.85
+        if token_count >= 8:
+            return 0.75
+        return 0.65
 
     # ========================================================================
     # Laplacian Spectral Clustering (Enhanced)
@@ -702,16 +781,56 @@ class CrossModalLinker:
         """
         candidates: Dict[str, List[TextNode]] = {}
 
-        for cluster in clusters:
-            # Skip clusters without both types
-            if not cluster.text_nodes:
-                continue
+        # Paper-style: generate candidates from text clusters first,
+        # then assign each visual entity to the nearest text cluster.
+        text_clusters = [c for c in clusters if c.text_nodes]
+        if not text_clusters:
+            return candidates
 
+        for cluster in clusters:
             for scene_node in cluster.scene_nodes:
-                candidates[scene_node.id] = cluster.text_nodes.copy()
+                if cluster.text_nodes:
+                    candidates[scene_node.id] = cluster.text_nodes.copy()
+                    continue
+
+                nearest = self._nearest_text_cluster(scene_node, text_clusters)
+                if nearest and nearest.text_nodes:
+                    candidates[scene_node.id] = nearest.text_nodes.copy()
 
         logger.info(f"Generated candidate sets for {len(candidates)} visual entities")
         return candidates
+
+    def _nearest_text_cluster(
+        self,
+        scene_node: SceneNode,
+        text_clusters: List[Cluster],
+    ) -> Optional[Cluster]:
+        """Find nearest text cluster for a visual entity using embedding similarity."""
+        if scene_node.embedding is None:
+            return text_clusters[0] if text_clusters else None
+
+        best_cluster = None
+        best_score = -1.0
+
+        for cluster in text_clusters:
+            text_embeddings = [
+                node.embedding for node in cluster.text_nodes
+                if node.embedding is not None
+            ]
+            if not text_embeddings:
+                continue
+            centroid = np.mean(np.vstack(text_embeddings), axis=0)
+            denom = (np.linalg.norm(scene_node.embedding) * np.linalg.norm(centroid))
+            if denom <= 0:
+                score = 0.0
+            else:
+                score = float(np.dot(scene_node.embedding, centroid) / denom)
+
+            if score > best_score:
+                best_score = score
+                best_cluster = cluster
+
+        return best_cluster
 
     # ========================================================================
     # LLM Entity Alignment (Stage 2)
@@ -743,21 +862,28 @@ class CrossModalLinker:
         if not candidate_text_entities:
             return None, 0.0
 
-        # Build candidate entities JSON
+        # Build candidate entities JSON using human-readable names
         candidates_json = json.dumps([
             {
-                "entity_name": t.id,
+                "entity_name": t.content or t.id,
                 "entity_type": t.node_type,
                 "description": t.content,
+                "entity_id": t.id,
             }
             for t in candidate_text_entities
         ], indent=2)
 
+        visual_description = (
+            visual_entity.attributes.get("description", "")
+            or visual_entity.label
+        )
+        visual_features = visual_entity.attributes.get("visual_features", "")
+
         prompt = ENTITY_ALIGNMENT_PROMPT.format(
             img_entity_name=visual_entity.label,
             img_entity_type=visual_entity.node_type,
-            img_entity_description=visual_entity.attributes.get("description", ""),
-            img_entity_features=visual_entity.attributes.get("visual_features", ""),
+            img_entity_description=visual_description,
+            img_entity_features=visual_features,
             chunk_text=context_chunks or "No additional context available.",
             candidate_entities_json=candidates_json,
         )
@@ -775,14 +901,18 @@ class CrossModalLinker:
             if result.lower() == "no match":
                 return None, 0.0
 
-            # Find matching text entity
-            for text_entity in candidate_text_entities:
-                if text_entity.id == result or text_entity.content == result:
-                    return text_entity.id, 0.8  # High confidence for LLM match
+            result_lower = result.lower()
 
-            # Fuzzy match on content
+            # Exact match on content or id
             for text_entity in candidate_text_entities:
-                if result.lower() in text_entity.content.lower():
+                if (text_entity.content and text_entity.content.lower() == result_lower) or \
+                   text_entity.id == result:
+                    return text_entity.id, 0.8
+
+            # Substring match on content
+            for text_entity in candidate_text_entities:
+                content_lower = (text_entity.content or "").lower()
+                if content_lower and (result_lower in content_lower or content_lower in result_lower):
                     return text_entity.id, 0.7
 
             return None, 0.0
@@ -1219,17 +1349,49 @@ class CrossModalLinker:
         embedded_scene = await self.embed_scene_nodes(scene_nodes)
         embedded_text = await self.embed_text_nodes(text_nodes) if text_nodes else []
 
-        # Step 2: Build weighted adjacency matrix
-        adjacency = await self.build_weighted_adjacency(
-            embedded_scene, embedded_text, existing_relations
-        )
+        # Step 2 + 3: Adjacency and clustering
+        if settings.cmel_text_first_clustering and embedded_text:
+            # Paper-aligned: cluster text nodes first, then project scene nodes
+            text_only_relations = [
+                e for e in (existing_relations or [])
+                if any(t.id == e.source for t in embedded_text)
+                and any(t.id == e.target for t in embedded_text)
+            ]
+            text_adjacency = await self.build_weighted_adjacency(
+                [], embedded_text, text_only_relations,
+            )
+            if text_adjacency.size == 0:
+                return result
 
-        if adjacency.size == 0:
-            return result
+            text_labels = self.spectral_cluster_laplacian(text_adjacency)
+            text_clusters = self.form_clusters(text_labels, [], embedded_text, text_adjacency)
 
-        # Step 3: Laplacian spectral clustering
-        labels = self.spectral_cluster_laplacian(adjacency)
-        clusters = self.form_clusters(labels, embedded_scene, embedded_text, adjacency)
+            # Project scene nodes onto nearest text cluster by embedding similarity
+            for scene_node in embedded_scene:
+                nearest = self._nearest_text_cluster(scene_node, text_clusters)
+                if nearest is not None:
+                    nearest.scene_nodes.append(scene_node)
+                elif text_clusters:
+                    text_clusters[0].scene_nodes.append(scene_node)
+
+            clusters = text_clusters
+            # Rebuild full adjacency for later enhancement / cohesion
+            adjacency = await self.build_weighted_adjacency(
+                embedded_scene, embedded_text, existing_relations,
+            )
+            for cluster in clusters:
+                cluster.cohesion = self._calculate_cohesion(
+                    cluster, adjacency, embedded_scene, embedded_text,
+                )
+        else:
+            adjacency = await self.build_weighted_adjacency(
+                embedded_scene, embedded_text, existing_relations,
+            )
+            if adjacency.size == 0:
+                return result
+
+            labels = self.spectral_cluster_laplacian(adjacency)
+            clusters = self.form_clusters(labels, embedded_scene, embedded_text, adjacency)
 
         result.n_clusters = len(clusters)
         result.cluster_cohesion_avg = (
@@ -1288,6 +1450,19 @@ class CrossModalLinker:
         result.global_entity = await self.create_global_entity(
             creative_id, embedded_scene, scene_metadata
         )
+
+        # Set aligned_text_entity_id: pick best-aligned text entity
+        if result.global_entity and result.aligned_pairs:
+            best_text_id = None
+            best_score = 0.0
+            for visual_id, text_id in result.aligned_pairs:
+                score = result.get_alignment_score(visual_id, text_id)
+                if score > best_score:
+                    best_score = score
+                    best_text_id = text_id
+            if best_text_id:
+                result.global_entity.aligned_text_entity_id = best_text_id
+                result.global_entity.alignment_confidence = best_score
 
         # Populate fusion stats
         result.fusion_stats = {

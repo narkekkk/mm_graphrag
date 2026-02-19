@@ -92,17 +92,17 @@ class TestSearchEndpoints:
     """Tests for search endpoints."""
 
     @patch("src.api.routes.search.get_embedding_service")
-    @patch("src.api.routes.search.get_qdrant_client")
-    def test_search_endpoint(self, mock_qdrant, mock_embedder, app_client):
+    def test_search_endpoint(self, mock_embedder, app_client):
         """Test search endpoint accepts queries."""
-        mock_embedder.return_value.embed_text = AsyncMock(return_value=[0.1] * 768)
-        mock_qdrant.return_value.search = AsyncMock(return_value=[])
+        mock_svc = MagicMock()
+        mock_svc.generate_embedding = AsyncMock(return_value=[0.1] * 768)
+        mock_svc.search_similar = AsyncMock(return_value=[])
+        mock_embedder.return_value = mock_svc
 
         response = app_client.post(
             "/api/v1/search",
             json={"query": "test query"},
         )
-        # Should handle request properly
         assert response.status_code in [200, 422, 500]
 
 

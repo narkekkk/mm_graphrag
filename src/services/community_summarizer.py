@@ -45,6 +45,7 @@ Generate a summary that captures:
 3. **Common Patterns**: What recurring patterns or techniques are evident?
 4. **Marketing Strategy**: What marketing approach does this community suggest?
 5. **Typical Use Cases**: What types of ads would benefit from insights in this community?
+6. If present, explicitly mention cross-modal alignment patterns (e.g., ALIGNED_TO, MERGED_AS, REFERS_TO) and global image context (ImageGlobal).
 
 Keep the summary focused and actionable (3-5 sentences). Format as a single paragraph without headers.
 
@@ -475,6 +476,8 @@ class CommunitySummarizer:
             props = node.get("properties", {})
             # Extract key properties
             desc = props.get("description", props.get("content", props.get("label", "")))
+            if not desc:
+                desc = props.get("scene_description", props.get("main_subject", ""))
             node_type = node.get("node_type", "Unknown")
 
             if desc:
@@ -491,8 +494,11 @@ class CommunitySummarizer:
 
         formatted = []
         for rel in relationships:
+            rel_type = rel.get("relationship", "RELATED")
+            if rel_type in {"ALIGNED_TO", "MERGED_AS", "REFERS_TO", "GLOBAL_OF"}:
+                rel_type = f"{rel_type} (cross-modal/global)"
             formatted.append(
-                f"- {rel.get('source', '?')} --[{rel.get('relationship', 'RELATED')}]--> {rel.get('target', '?')}"
+                f"- {rel.get('source', '?')} --[{rel_type}]--> {rel.get('target', '?')}"
             )
 
         return "\n".join(formatted[:20])  # Limit for prompt size

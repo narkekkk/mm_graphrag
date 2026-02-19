@@ -120,8 +120,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Initialize Qdrant collection
     try:
         qdrant = get_qdrant_client()
-        await qdrant.ensure_collection()
-        logger.info("Qdrant collection initialized")
+        await qdrant.ensure_all_collections()
+        logger.info("Qdrant collections initialized (legacy + MMKG + community)")
         _service_health["qdrant"]["status"] = "healthy"
     except Exception as e:
         logger.warning(f"Qdrant initialization failed: {e}")
